@@ -15,6 +15,7 @@ import { TwelveDataProvider } from './twelve-data';
 import { QuandlProvider } from './quandl';
 import { TushareProvider } from './tushare';
 import { AkShareProvider } from './akshare';
+import { TiantianFundProvider } from './tiantian-fund';
 
 /**
  * Create stock data provider instance
@@ -50,6 +51,10 @@ export function createStockDataProvider(preferences?: { US?: string[]; HK?: stri
     
     case 'akshare':
       return new AkShareProvider(process.env.AKSHARE_BASE_URL, process.env.AKSHARE_API_KEY);
+    
+    case 'tiantian':
+    case 'tiantianfund':
+      return new TiantianFundProvider();
     
     case 'hybrid':
       return new HybridDataProvider(preferences);

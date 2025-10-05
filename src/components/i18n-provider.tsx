@@ -30,6 +30,10 @@ export function I18nProvider({
   const [locale, setLocale] = useState<Locale>(defaultLocale)
   const [currency, setCurrency] = useState(defaultCurrency)
   const [translations, setTranslations] = useState(getTranslation(defaultLocale))
+  
+  // 添加价格转换缓存，避免重复调用汇率API
+  const [priceCache, setPriceCache] = useState<Map<string, { result: number; timestamp: number }>>(new Map())
+  const priceCacheExpiry = 60 * 60 * 1000 // 1小时
 
   // 从localStorage读取设置
   useEffect(() => {
@@ -68,15 +72,37 @@ export function I18nProvider({
     }
   }, [currency])
 
+  // 当货币变化时清空价格缓存
+  useEffect(() => {
+    setPriceCache(new Map())
+  }, [currency])
+
   // 格式化价格
   const formatPrice = async (amount: number, originalCurrency = 'USD'): Promise<string> => {
     try {
       let finalAmount = amount
       let finalCurrency = currency
 
-      // 如果需要转换货币
+      // 如果需要转换货币且货币不同
       if (originalCurrency !== currency) {
-        finalAmount = await exchangeRateService.convertAmount(amount, originalCurrency, currency)
+        // 检查缓存
+        const cacheKey = `${amount}-${originalCurrency}-${currency}`
+        const cached = priceCache.get(cacheKey)
+        
+        if (cached && Date.now() - cached.timestamp < priceCacheExpiry) {
+          console.log(`💰 Using cached price conversion: ${amount} ${originalCurrency} -> ${cached.result} ${currency}`)
+          finalAmount = cached.result
+        } else {
+          console.log(`🌐 Converting price: ${amount} ${originalCurrency} -> ${currency}`)
+          finalAmount = await exchangeRateService.convertAmount(amount, originalCurrency, currency)
+          
+          // 缓存结果
+          setPriceCache(prev => {
+            const newCache = new Map(prev)
+            newCache.set(cacheKey, { result: finalAmount, timestamp: Date.now() })
+            return newCache
+          })
+        }
       }
 
       // 根据语言环境格式化

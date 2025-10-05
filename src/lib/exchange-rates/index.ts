@@ -18,7 +18,9 @@ export class ExchangeRateAPIProvider implements ExchangeRateProvider {
   private baseUrl = 'https://api.exchangerate-api.com/v4/latest';
 
   async getRates(baseCurrency = 'USD'): Promise<ExchangeRates> {
-    const response = await fetch(`${this.baseUrl}/${baseCurrency}`, {
+    const url = `${this.baseUrl}/${baseCurrency}`;
+    
+    const response = await fetch(url, {
       next: { revalidate: 86400 } // 缓存24小时
     });
     
@@ -82,8 +84,11 @@ export class ExchangeRateService {
     
     // 检查缓存
     if (cached && Date.now() - cached.timestamp < this.cacheExpiry) {
+      console.log(`🔄 Using cached exchange rates for ${baseCurrency} (cached ${Math.round((Date.now() - cached.timestamp) / 1000 / 60)} minutes ago)`);
       return cached.rates;
     }
+
+    console.log(`🌐 Fetching fresh exchange rates for ${baseCurrency}... (cache ${cached ? 'expired' : 'empty'})`);
 
     // 尝试各个提供商
     let lastError: any;
@@ -98,7 +103,7 @@ export class ExchangeRateService {
           timestamp: Date.now()
         });
         
-        console.log(`Successfully got rates from ${provider.name}`);
+        console.log(`✅ Successfully got rates from ${provider.name} - cached for 24 hours`);
         return rates;
       } catch (error: any) {
         console.warn(`${provider.name} failed:`, error.message);
@@ -108,7 +113,7 @@ export class ExchangeRateService {
 
     // 如果所有提供商都失败，返回缓存（即使过期）或抛出错误
     if (cached) {
-      console.warn('Using expired exchange rate cache');
+      console.warn('⚠️ Using expired exchange rate cache due to API failures');
       return cached.rates;
     }
 

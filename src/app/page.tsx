@@ -52,6 +52,13 @@ export default function Dashboard() {
   const [showAddStockModal, setShowAddStockModal] = useState(false)
   const [formattedPrices, setFormattedPrices] = useState<Record<string, string>>({})
 
+  // 简单的价格格式化函数，不进行汇率转换，避免API调用
+  const formatPriceSimple = useCallback((amount: number, market: Market) => {
+    const currency = getMarketCurrency(market)
+    const symbol = currency === 'CNY' ? '¥' : currency === 'HKD' ? 'HK$' : '$'
+    return `${symbol}${formatPrice(amount)}`
+  }, [])
+
   // 简单的货币格式化函数，避免useEffect无限循环
   const formatPriceWithCurrency = useCallback(async (amount: number, originalCurrency: string, key: string) => {
     try {
@@ -221,7 +228,8 @@ export default function Dashboard() {
     totalValue: stocksData.reduce((sum, s) => sum + (s.price * s.volume), 0),
   } : null
 
-  // 格式化价格当股票数据或货币变化时 - 暂时禁用以修复卡死问题
+  // 暂时完全禁用自动价格格式化，避免卡死问题
+  // TODO: 后续优化为更高效的批量转换机制
   /*
   useEffect(() => {
     if (!stocksData || stocksData.length === 0) {
@@ -229,47 +237,51 @@ export default function Dashboard() {
       return
     }
 
-    let isCancelled = false // 防止竞态条件
+    console.log(`📊 Processing ${stocksData.length} stocks for price formatting`)
+    
+    const processStocks = async () => {
+      const newFormattedPrices: Record<string, string> = {}
+      
+      for (const stock of stocksData) {
+        const stockKey = `${stock.market}:${stock.symbol}`
+        const originalCurrency = stock.currency || getMarketCurrency(stock.market)
 
-    const formatAllPrices = async () => {
-      try {
-        const pricePromises: Promise<[string, string]>[] = []
-        
-        for (const stock of stocksData) {
-          const stockKey = `${stock.market}:${stock.symbol}`
-          const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-          
-          pricePromises.push(
-            formatPriceI18n(stock.price, originalCurrency).then(price => [`${stockKey}-price`, price]),
-            formatPriceI18n(stock.previousClose, originalCurrency).then(prev => [`${stockKey}-prevClose`, prev]),
-            formatPriceI18n(Math.abs(stock.change), originalCurrency).then(change => [`${stockKey}-change`, change]),
-            formatPriceI18n(stock.high, originalCurrency).then(high => [`${stockKey}-high`, high]),
-            formatPriceI18n(stock.low, originalCurrency).then(low => [`${stockKey}-low`, low])
-          )
-        }
-
-        const results = await Promise.all(pricePromises)
-        
-        if (!isCancelled) {
-          const newFormattedPrices: Record<string, string> = {}
-          results.forEach(([key, value]) => {
-            newFormattedPrices[key] = value
-          })
-          setFormattedPrices(newFormattedPrices)
-        }
-      } catch (error) {
-        if (!isCancelled) {
-          console.error('Failed to format prices:', error)
+        try {
+          // 如果货币相同，直接格式化，无需转换
+          if (originalCurrency === currency) {
+            const symbol = currency === 'CNY' ? '¥' : currency === 'HKD' ? 'HK$' : '$'
+            newFormattedPrices[`${stockKey}-price`] = `${symbol}${formatPrice(stock.price)}`
+            newFormattedPrices[`${stockKey}-prevClose`] = `${symbol}${formatPrice(stock.previousClose)}`
+            newFormattedPrices[`${stockKey}-change`] = `${symbol}${formatPrice(Math.abs(stock.change))}`
+            newFormattedPrices[`${stockKey}-high`] = `${symbol}${formatPrice(stock.high)}`
+            newFormattedPrices[`${stockKey}-low`] = `${symbol}${formatPrice(stock.low)}`
+          } else {
+            // 需要转换时，批量转换
+            console.log(`🔄 Batch converting prices for ${stock.symbol} from ${originalCurrency} to ${currency}`)
+            
+            newFormattedPrices[`${stockKey}-price`] = await formatPriceI18n(stock.price, originalCurrency)
+            newFormattedPrices[`${stockKey}-prevClose`] = await formatPriceI18n(stock.previousClose, originalCurrency)
+            newFormattedPrices[`${stockKey}-change`] = await formatPriceI18n(Math.abs(stock.change), originalCurrency)
+            newFormattedPrices[`${stockKey}-high`] = await formatPriceI18n(stock.high, originalCurrency)
+            newFormattedPrices[`${stockKey}-low`] = await formatPriceI18n(stock.low, originalCurrency)
+          }
+        } catch (error) {
+          console.error(`Failed to format prices for ${stock.symbol}:`, error)
+          const symbol = currency === 'CNY' ? '¥' : currency === 'HKD' ? 'HK$' : '$'
+          newFormattedPrices[`${stockKey}-price`] = `${symbol}${formatPrice(stock.price)}`
+          newFormattedPrices[`${stockKey}-prevClose`] = `${symbol}${formatPrice(stock.previousClose)}`
+          newFormattedPrices[`${stockKey}-change`] = `${symbol}${formatPrice(Math.abs(stock.change))}`
+          newFormattedPrices[`${stockKey}-high`] = `${symbol}${formatPrice(stock.high)}`
+          newFormattedPrices[`${stockKey}-low`] = `${symbol}${formatPrice(stock.low)}`
         }
       }
+      
+      // 一次性设置所有格式化的价格
+      setFormattedPrices(newFormattedPrices)
     }
-
-    formatAllPrices()
-
-    return () => {
-      isCancelled = true // 清理函数
-    }
-  }, [stocksData.length, currency]) // 只依赖于股票数量和货币
+    
+    processStocks().catch(console.error)
+  }, [stocksData, currency])
   */
 
   const handleToggleWatchlist = (symbol: string, market: string) => {
@@ -557,18 +569,10 @@ export default function Dashboard() {
                     <div className="flex items-end justify-between mb-6">
                       <div>
                         <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono mb-1">
-                          {formattedPrices[`${stockKey}-price`] || (() => {
-                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-                            formatPriceWithCurrency(stock.price, originalCurrency, `${stockKey}-price`)
-                            return `$${formatPrice(stock.price)}`
-                          })()}
+                          {formatPriceSimple(stock.price, stock.market)}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Prev: {formattedPrices[`${stockKey}-prevClose`] || (() => {
-                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-                            formatPriceWithCurrency(stock.previousClose, originalCurrency, `${stockKey}-prevClose`)
-                            return `$${formatPrice(stock.previousClose)}`
-                          })()}
+                          Prev: {formatPriceSimple(stock.previousClose, stock.market)}
                         </div>
                       </div>
                       
@@ -582,11 +586,7 @@ export default function Dashboard() {
                           {isPositive && <ArrowUpRight className="w-4 h-4" />}
                           {isNegative && <ArrowDownRight className="w-4 h-4" />}
                           <span className="font-mono">
-                            {isPositive ? '+' : ''}{formattedPrices[`${stockKey}-change`] || (() => {
-                              const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-                              formatPriceWithCurrency(Math.abs(stock.change), originalCurrency, `${stockKey}-change`)
-                              return `$${formatPrice(Math.abs(stock.change))}`
-                            })()}
+                            {isPositive ? '+' : ''}{formatPriceSimple(Math.abs(stock.change), stock.market)}
                           </span>
                         </div>
                         <div className={cn(
@@ -605,21 +605,13 @@ export default function Dashboard() {
                       <div className="text-center">
                         <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 font-medium">High</div>
                         <div className="text-sm font-bold price-positive font-mono">
-                          {formattedPrices[`${stockKey}-high`] || (() => {
-                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-                            formatPriceWithCurrency(stock.high, originalCurrency, `${stockKey}-high`)
-                            return `$${formatPrice(stock.high)}`
-                          })()}
+                          {formatPriceSimple(stock.high, stock.market)}
                         </div>
                       </div>
                       <div className="text-center">
                         <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 font-medium">Low</div>
                         <div className="text-sm font-bold price-negative font-mono">
-                          {formattedPrices[`${stockKey}-low`] || (() => {
-                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
-                            formatPriceWithCurrency(stock.low, originalCurrency, `${stockKey}-low`)
-                            return `$${formatPrice(stock.low)}`
-                          })()}
+                          {formatPriceSimple(stock.low, stock.market)}
                         </div>
                       </div>
                       <div className="text-center">

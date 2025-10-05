@@ -4,6 +4,7 @@
  */
 
 import { IStockDataProvider } from './index';
+import { YahooFinanceProvider } from './yahoo';
 import { AlphaVantageProvider } from './alphavantage';
 import { FinnhubProvider } from './finnhub';
 import { SinaFinanceProvider } from './sina';
@@ -15,6 +16,7 @@ import { PolygonProvider } from './polygon';
 import { TwelveDataProvider } from './twelve-data';
 import { AkShareProvider } from './akshare';
 import { TushareProvider } from './tushare';
+import { TiantianFundProvider } from './tiantian-fund';
 import {
   StockQuote,
   OHLCData,
@@ -53,7 +55,16 @@ export class HybridDataProvider implements IStockDataProvider {
       providerMap['tushare'] = null;
     }
     
+    // 安全创建天天基金实例
+    try {
+      providerMap['tiantian'] = new TiantianFundProvider();
+    } catch (error) {
+      console.warn('❌ 天天基金数据源不可用:', error instanceof Error ? error.message : error);
+      providerMap['tiantian'] = null;
+    }
+    
     // 其他数据源（这些不需要特殊配置）
+    providerMap['yahoo'] = new YahooFinanceProvider();
     providerMap['sina'] = new SinaFinanceProvider();
     providerMap['tencent'] = new TencentStockProvider();
     providerMap['iexcloud'] = new IEXCloudProvider(process.env.IEX_CLOUD_API_KEY || 'demo');
@@ -64,11 +75,12 @@ export class HybridDataProvider implements IStockDataProvider {
     providerMap['netease'] = new NetEaseFinanceProvider();
 
     // 国际股票数据提供者（美股、港股）- 根据preferences排序，过滤掉null值
-    const usPreferences = preferences?.US || ['akshare', 'tushare', 'sina', 'tencent', 'alphavantage', 'iexcloud', 'twelvedata', 'polygon', 'finnhub'];
+    // 将天天基金设置为首选数据源
+    const usPreferences = preferences?.US || ['tiantian', 'yahoo', 'tushare', 'akshare', 'sina', 'tencent', 'alphavantage', 'iexcloud', 'twelvedata', 'polygon', 'finnhub'];
     this.providers = usPreferences.map(name => providerMap[name]).filter((provider): provider is IStockDataProvider => provider !== null);
 
     // 中国A股专用数据提供者 - 根据preferences排序，过滤掉null值
-    const cnPreferences = preferences?.CN || ['akshare', 'tushare', 'sina', 'tencent', 'netease'];
+    const cnPreferences = preferences?.CN || ['tiantian', 'akshare', 'tushare', 'sina', 'tencent', 'netease'];
     this.chineseProviders = cnPreferences.map(name => providerMap[name]).filter((provider): provider is IStockDataProvider => provider !== null);
 
     this.searchProvider = new ComprehensiveSearchProvider();
