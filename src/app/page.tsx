@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useQuery, useQueries } from "@tanstack/react-query"
 import { Navbar } from "@/components/navbar"
 import { StockSearch } from "@/components/stock/stock-search"
@@ -8,6 +8,7 @@ import { AddStockModal } from "@/components/add-stock-modal"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { StockQuote, StockSearchResult } from "@/types/stock"
+import { useI18n } from "@/components/i18n-provider"
 import {
   TrendingUp,
   TrendingDown,
@@ -28,7 +29,7 @@ import {
   Globe,
   X
 } from "lucide-react"
-import { cn, formatLargeNumber, formatPrice, formatChangePercent, getMarketName } from "@/lib/utils"
+import { cn, formatLargeNumber, formatPrice, formatChangePercent, getMarketName, getMarketCurrency } from "@/lib/utils"
 
 const popularStocks = [
   { symbol: "AAPL", market: "US" as const },
@@ -42,13 +43,35 @@ const popularStocks = [
 ]
 
 export default function Dashboard() {
+  const { t, formatPrice: formatPriceI18n, currency } = useI18n()
   const [watchlist, setWatchlist] = useState<string[]>([])
+  const [watchlistMap, setWatchlistMap] = useState<Record<string, number>>({})
   const [selectedStocks, setSelectedStocks] = useState(popularStocks)
   const [refreshInterval, setRefreshInterval] = useState(30000) // 默认30秒
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [showAddStockModal, setShowAddStockModal] = useState(false)
+  const [formattedPrices, setFormattedPrices] = useState<Record<string, string>>({})
 
-  // 从localStorage读取设置
+  // 简单的货币格式化函数，避免useEffect无限循环
+  const formatPriceWithCurrency = useCallback(async (amount: number, originalCurrency: string, key: string) => {
+    try {
+      const formatted = await formatPriceI18n(amount, originalCurrency)
+      setFormattedPrices(prev => ({ ...prev, [key]: formatted }))
+      return formatted
+    } catch (error) {
+      const symbol = currency === 'CNY' ? '¥' : currency === 'HKD' ? 'HK$' : '$'
+      const fallback = `${symbol}${formatPrice(amount)}`
+      setFormattedPrices(prev => ({ ...prev, [key]: fallback }))
+      return fallback
+    }
+  }, [formatPriceI18n, currency])
+
+  // 当货币变化时清空缓存，让价格重新格式化
+  useEffect(() => {
+    setFormattedPrices({})
+  }, [currency])
+
+  // 从localStorage和后端读取设置与自选
   useEffect(() => {
     try {
       const savedSettings = localStorage.getItem('stockRunnerSettings')
@@ -57,121 +80,138 @@ export default function Dashboard() {
         if (settings.trading) {
           setRefreshInterval(settings.trading.refreshInterval || 30000)
           setAutoRefresh(settings.trading.autoRefresh !== false)
+          if (settings.trading.dataSources) {
+            // 优先级在后端使用，这里无需处理
+          }
         }
+      }
+      const savedSelected = localStorage.getItem('stockRunnerSelected')
+      if (savedSelected) {
+        const parsed = JSON.parse(savedSelected)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSelectedStocks(parsed)
+        }
+      }
+      const savedWatch = localStorage.getItem('stockRunnerWatchlist')
+      if (savedWatch) {
+        const parsed = JSON.parse(savedWatch)
+        if (Array.isArray(parsed)) setWatchlist(parsed)
       }
     } catch (error) {
       console.error('读取设置失败:', error)
     }
+    // 同步后端设置
+    ;(async () => {
+      try {
+        const res = await fetch('/api/settings', { cache: 'no-store' })
+        if (res.ok) {
+          const data = await res.json()
+          if (Array.isArray(data?.selectedStocks) && data.selectedStocks.length > 0) {
+            setSelectedStocks(data.selectedStocks)
+          }
+        }
+      } catch {}
+    })()
   }, [])
 
-  // 获取所有股票数据
-  const { data: stocksData, isLoading, error, refetch } = useQuery({
-    queryKey: ['stocks', selectedStocks, refreshInterval],
-    queryFn: async ({ signal }) => {
-      const results: StockQuote[] = [];
-      const errors: string[] = [];
-      
-      // 串行请求以避免API限制
-      for (const { symbol, market } of selectedStocks) {
-        // 检查查询是否已被取消
-        if (signal?.aborted) {
-          break;
+  // 持久化自选与关注
+  useEffect(() => {
+    try {
+      localStorage.setItem('stockRunnerSelected', JSON.stringify(selectedStocks))
+    } catch {}
+  }, [selectedStocks])
+  useEffect(() => {
+    try {
+      localStorage.setItem('stockRunnerWatchlist', JSON.stringify(watchlist))
+    } catch {}
+  }, [watchlist])
+
+  // 从数据库加载关注列表
+  useEffect(() => {
+    ;(async () => {
+      try {
+        const res = await fetch('/api/watchlist', { cache: 'no-store' })
+        if (!res.ok) return
+        const data = await res.json()
+        const keys: string[] = []
+        const idMap: Record<string, number> = {}
+        for (const item of data.items || []) {
+          const key = `${item.market}:${item.symbol}`
+          keys.push(key)
+          idMap[key] = item.id
         }
-        
+        setWatchlist(keys)
+        setWatchlistMap(idMap)
+      } catch {}
+    })()
+  }, [])
+
+  // 按股票分别查询，实现逐卡加载与增删单卡刷新
+  const quoteQueries = useQueries({
+    queries: selectedStocks.map(({ symbol, market }) => ({
+      queryKey: ['quote', market, symbol],
+      queryFn: async ({ signal }) => {
         let retryCount = 0;
         const maxRetries = 3;
-        
         while (retryCount < maxRetries) {
           try {
-            // 检查查询是否已被取消
-            if (signal?.aborted) {
-              break;
-            }
-            
             const controller = new AbortController();
             let timeoutId: NodeJS.Timeout | null = null;
-            
-            // 设置超时
             timeoutId = setTimeout(() => {
-              if (!signal?.aborted) {
-                controller.abort();
-              }
+              if (!signal?.aborted) controller.abort();
             }, 10000);
-            
-            // 组合信号：既监听查询取消，也监听超时
-            const combinedSignal = AbortSignal.any ? 
-              AbortSignal.any([controller.signal, signal].filter(Boolean)) : 
-              controller.signal;
-            
+            const combinedSignal = (AbortSignal as any).any
+              ? (AbortSignal as any).any([controller.signal, signal].filter(Boolean))
+              : controller.signal;
+            // 将设置中的数据源优先级通过头部传递给后端
+            let prefHeader = ''
+            try {
+              const saved = localStorage.getItem('stockRunnerSettings')
+              if (saved) {
+                const s = JSON.parse(saved)
+                const intl = s?.trading?.dataSources?.US
+                const hk = s?.trading?.dataSources?.HK
+                const cn = s?.trading?.dataSources?.CN
+                prefHeader = JSON.stringify({ intl: intl, cn: cn })
+              }
+            } catch {}
+
             const response = await fetch(`/api/stocks/quote?symbol=${symbol}&market=${market}`, {
               signal: combinedSignal,
-              headers: {
-                'Content-Type': 'application/json',
-              },
+              headers: { 'Content-Type': 'application/json', 'x-stockrunner-preference': prefHeader },
             });
-            
-            // 清除超时
-            if (timeoutId) {
-              clearTimeout(timeoutId);
-              timeoutId = null;
-            }
-            
+            if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
             if (response.ok) {
-              const quote = await response.json()
-              results.push(quote)
-              break; // 成功获取，跳出重试循环
-            } else {
-              const errorText = await response.text()
-              console.error(`获取 ${symbol} 行情失败 (${response.status}):`, errorText)
-              
-              if (retryCount === maxRetries - 1) {
-                errors.push(`${symbol}: ${response.status} ${response.statusText}`)
-              }
+              const quote = await response.json();
+              return quote as StockQuote;
             }
-          } catch (error: any) {
-            // 忽略AbortError，这是正常的取消操作
-            if (error.name === 'AbortError' || signal?.aborted) {
-              console.log(`请求 ${symbol} 被取消`)
-              break;
-            }
-            
-            console.error(`获取 ${symbol} 行情失败 (尝试 ${retryCount + 1}/${maxRetries}):`, error)
-            
-            if (retryCount === maxRetries - 1) {
-              errors.push(`${symbol}: ${error instanceof Error ? error.message : 'Network error'}`)
-            }
+          } catch (e) {
+            if ((e as any)?.name === 'AbortError' || signal?.aborted) break;
           }
-          
           retryCount++;
           if (retryCount < maxRetries && !signal?.aborted) {
-            // 重试前等待
-            await new Promise(resolve => setTimeout(resolve, 1000 * retryCount))
+            await new Promise(r => setTimeout(r, 500 * retryCount));
           }
         }
-        
-        // 在请求之间添加短暂延迟
-        if (!signal?.aborted) {
-          await new Promise(resolve => setTimeout(resolve, 500))
-        }
-      }
-      
-      // 如果查询被取消，返回空数组
-      if (signal?.aborted) {
-        return [];
-      }
-      
-      // 如果有错误但也有成功的结果，记录错误但返回可用数据
-      if (errors.length > 0) {
-        console.warn(`部分股票数据获取失败: ${errors.join(', ')}`)
-      }
-      
-      // 即使没有任何成功的结果也返回空数组，让UI显示空状态
-      return results
-    },
-    refetchInterval: autoRefresh ? refreshInterval : false, // 使用动态刷新间隔
-    retry: false, // 不自动重试，避免浪费API配额
-    staleTime: Math.min(10000, refreshInterval / 3), // 动态设置staleTime
+        throw new Error(`Failed to fetch quote for ${market}:${symbol}`);
+      },
+      refetchInterval: autoRefresh ? refreshInterval : false,
+      retry: false,
+      staleTime: Math.min(10000, Math.floor(refreshInterval / 3)),
+    }))
   })
+
+  const quotesMap = new Map<string, StockQuote>();
+  quoteQueries.forEach((q, idx) => {
+    const key = `${selectedStocks[idx]?.market}:${selectedStocks[idx]?.symbol}`;
+    if (q.data) quotesMap.set(key, q.data as StockQuote);
+  });
+  const stocksData = selectedStocks
+    .map(s => quotesMap.get(`${s.market}:${s.symbol}`))
+    .filter((v): v is StockQuote => Boolean(v));
+
+  const isLoading = quoteQueries.some(q => q.isLoading) && stocksData.length === 0;
+  const refetchAll = () => quoteQueries.forEach(q => q.refetch && q.refetch());
 
   const marketStats = stocksData ? {
     totalStocks: stocksData.length,
@@ -181,13 +221,87 @@ export default function Dashboard() {
     totalValue: stocksData.reduce((sum, s) => sum + (s.price * s.volume), 0),
   } : null
 
+  // 格式化价格当股票数据或货币变化时 - 暂时禁用以修复卡死问题
+  /*
+  useEffect(() => {
+    if (!stocksData || stocksData.length === 0) {
+      setFormattedPrices({}) // 清空格式化价格
+      return
+    }
+
+    let isCancelled = false // 防止竞态条件
+
+    const formatAllPrices = async () => {
+      try {
+        const pricePromises: Promise<[string, string]>[] = []
+        
+        for (const stock of stocksData) {
+          const stockKey = `${stock.market}:${stock.symbol}`
+          const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+          
+          pricePromises.push(
+            formatPriceI18n(stock.price, originalCurrency).then(price => [`${stockKey}-price`, price]),
+            formatPriceI18n(stock.previousClose, originalCurrency).then(prev => [`${stockKey}-prevClose`, prev]),
+            formatPriceI18n(Math.abs(stock.change), originalCurrency).then(change => [`${stockKey}-change`, change]),
+            formatPriceI18n(stock.high, originalCurrency).then(high => [`${stockKey}-high`, high]),
+            formatPriceI18n(stock.low, originalCurrency).then(low => [`${stockKey}-low`, low])
+          )
+        }
+
+        const results = await Promise.all(pricePromises)
+        
+        if (!isCancelled) {
+          const newFormattedPrices: Record<string, string> = {}
+          results.forEach(([key, value]) => {
+            newFormattedPrices[key] = value
+          })
+          setFormattedPrices(newFormattedPrices)
+        }
+      } catch (error) {
+        if (!isCancelled) {
+          console.error('Failed to format prices:', error)
+        }
+      }
+    }
+
+    formatAllPrices()
+
+    return () => {
+      isCancelled = true // 清理函数
+    }
+  }, [stocksData.length, currency]) // 只依赖于股票数量和货币
+  */
+
   const handleToggleWatchlist = (symbol: string, market: string) => {
     const stockKey = `${market}:${symbol}`
-    setWatchlist(prev => 
-      prev.includes(stockKey) 
-        ? prev.filter(key => key !== stockKey)
-        : [...prev, stockKey]
-    )
+    setWatchlist(prev => {
+      if (prev.includes(stockKey)) {
+        // 删除
+        const id = watchlistMap[stockKey]
+        if (id) {
+          fetch(`/api/watchlist?id=${id}`, { method: 'DELETE' }).catch(() => {})
+        }
+        const next = prev.filter(key => key !== stockKey)
+        const { [stockKey]: _, ...rest } = watchlistMap
+        setWatchlistMap(rest)
+        return next
+      } else {
+        // 添加
+        fetch('/api/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol, market }),
+        })
+          .then(r => r.json())
+          .then(data => {
+            if (data?.item?.id) {
+              setWatchlistMap(m => ({ ...m, [stockKey]: data.item.id }))
+            }
+          })
+          .catch(() => {})
+        return [...prev, stockKey]
+      }
+    })
   }
 
   const handleAddPosition = () => {
@@ -200,14 +314,29 @@ export default function Dashboard() {
     )
 
     if (!exists) {
-      setSelectedStocks(prev => [...prev, stock])
+      setSelectedStocks(prev => {
+        const next = [...prev, stock]
+        // 同步到后端
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ selectedStocks: next }),
+        }).catch(() => {})
+        return next
+      })
     }
   }
 
   const handleRemoveStock = (symbol: string, market: 'US' | 'HK' | 'CN') => {
-    setSelectedStocks(prev =>
-      prev.filter(s => !(s.symbol === symbol && s.market === market))
-    )
+    setSelectedStocks(prev => {
+      const next = prev.filter(s => !(s.symbol === symbol && s.market === market))
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectedStocks: next }),
+      }).catch(() => {})
+      return next
+    })
   }
 
   const handleSelectStock = (stock: StockSearchResult) => {
@@ -236,18 +365,18 @@ export default function Dashboard() {
           <div className="mb-8">
             <div className="inline-flex items-center px-4 py-2 rounded-full bg-white/20 backdrop-blur-sm border border-white/30 mb-6">
               <div className="pulse-dot mr-3"></div>
-              <span className="text-sm font-semibold">LIVE MARKET DATA</span>
+              <span className="text-sm font-semibold">{t.liveMarketData.toUpperCase()}</span>
               <Sparkles className="ml-2 w-4 h-4 text-yellow-300" />
             </div>
             
             <h1 className="text-5xl md:text-7xl font-black mb-6 leading-tight">
-              <span className="gradient-text">PROFESSIONAL</span>
+              <span className="gradient-text">{t.professionalTradingDashboard.split(' ')[0].toUpperCase()}</span>
               <br />
-              <span className="text-white">TRADING DASHBOARD</span>
+              <span className="text-white">{t.professionalTradingDashboard.split(' ').slice(1).join(' ').toUpperCase()}</span>
             </h1>
             
             <p className="text-xl md:text-2xl text-slate-300 max-w-3xl mx-auto font-light mb-12">
-              Real-time Analytics • AI Insights • Global Markets
+              {t.realTimeAnalytics} • {t.aiInsights} • {t.globalMarkets}
             </p>
           </div>
 
@@ -255,17 +384,17 @@ export default function Dashboard() {
             <div className="flex-1 w-full">
               <StockSearch 
                 onSelectStock={handleSelectStock}
-                placeholder="Search stocks, crypto, forex..."
+                placeholder={t.searchStocks}
                 className="h-14 text-lg rounded-xl bg-white/20 backdrop-blur-sm border-white/30 text-white placeholder:text-white/70 focus:bg-white/30"
               />
             </div>
             <Button
-              onClick={() => refetch()}
+              onClick={() => refetchAll()}
               disabled={isLoading}
               className="trading-button h-14 px-8 text-lg bg-white text-slate-900 hover:bg-slate-100"
             >
               <RefreshCw className={cn("w-5 h-5 mr-3", isLoading && "animate-spin")} />
-              {isLoading ? "Refreshing..." : "Refresh Portfolio"}
+              {isLoading ? t.loading : t.refreshPortfolio}
             </Button>
           </div>
         </div>
@@ -282,12 +411,12 @@ export default function Dashboard() {
         <section>
           <div className="flex items-center justify-between mb-8">
             <div>
-              <h2 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">Market Overview</h2>
-              <p className="text-slate-600 dark:text-slate-400">Real-time market statistics and trends</p>
+              <h2 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">{t.marketOverview}</h2>
+              <p className="text-slate-600 dark:text-slate-400">{t.realTimeAnalytics}</p>
             </div>
             <div className="flex items-center space-x-2 px-4 py-2 bg-green-500/20 rounded-full">
               <div className="pulse-dot"></div>
-              <span className="text-sm font-medium text-green-600 dark:text-green-400">Live Updates</span>
+              <span className="text-sm font-medium text-green-600 dark:text-green-400">{t.liveMarketData}</span>
             </div>
           </div>
 
@@ -299,9 +428,9 @@ export default function Dashboard() {
                   <PieChart className="w-8 h-8" />
                 </div>
                 <div>
-                  <div className="text-sm opacity-90 mb-1">Portfolio Value</div>
+                  <div className="text-sm opacity-90 mb-1">{t.portfolioValue}</div>
                   <div className="text-3xl font-bold">${marketStats ? formatLargeNumber(marketStats.totalValue) : '0'}</div>
-                  <div className="text-sm opacity-75">Total Market Cap</div>
+                  <div className="text-sm opacity-75">{t.totalMarketCap}</div>
                 </div>
               </div>
             </div>
@@ -313,12 +442,12 @@ export default function Dashboard() {
                   <TrendingUp className="w-8 h-8" />
                 </div>
                 <div>
-                  <div className="text-sm opacity-90 mb-1">Winners</div>
+                  <div className="text-sm opacity-90 mb-1">{t.winners}</div>
                   <div className="flex items-baseline space-x-2">
                     <div className="text-3xl font-bold">{marketStats ? marketStats.upCount : 0}</div>
                     <div className="text-lg opacity-75">({marketStats ? ((marketStats.upCount / marketStats.totalStocks) * 100).toFixed(0) : 0}%)</div>
                   </div>
-                  <div className="text-sm opacity-75">Positive Movement</div>
+                  <div className="text-sm opacity-75">{t.positiveMovement}</div>
                 </div>
               </div>
             </div>
@@ -330,12 +459,12 @@ export default function Dashboard() {
                   <TrendingDown className="w-8 h-8" />
                 </div>
                 <div>
-                  <div className="text-sm opacity-90 mb-1">Losers</div>
+                  <div className="text-sm opacity-90 mb-1">{t.losers}</div>
                   <div className="flex items-baseline space-x-2">
                     <div className="text-3xl font-bold">{marketStats ? marketStats.downCount : 0}</div>
                     <div className="text-lg opacity-75">({marketStats ? ((marketStats.downCount / marketStats.totalStocks) * 100).toFixed(0) : 0}%)</div>
                   </div>
-                  <div className="text-sm opacity-75">Negative Movement</div>
+                  <div className="text-sm opacity-75">{t.negativeMovement}</div>
                 </div>
               </div>
             </div>
@@ -347,9 +476,9 @@ export default function Dashboard() {
                   <Activity className="w-8 h-8" />
                 </div>
                 <div>
-                  <div className="text-sm opacity-90 mb-1">Volume</div>
+                  <div className="text-sm opacity-90 mb-1">{t.volume}</div>
                   <div className="text-3xl font-bold">{marketStats ? formatLargeNumber(marketStats.totalVolume) : '0'}</div>
-                  <div className="text-sm opacity-75">Total Traded</div>
+                  <div className="text-sm opacity-75">{t.totalTraded}</div>
                 </div>
               </div>
             </div>
@@ -360,15 +489,15 @@ export default function Dashboard() {
         <section>
           <div className="flex items-center justify-between mb-8">
             <div>
-              <h2 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">Live Positions</h2>
-              <p className="text-slate-600 dark:text-slate-400">Real-time quotes with professional analytics</p>
+              <h2 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">{t.livePositions}</h2>
+              <p className="text-slate-600 dark:text-slate-400">{t.realTimeAnalytics}</p>
             </div>
             <Button
               onClick={handleAddPosition}
               className="trading-button"
             >
               <Plus className="w-4 h-4 mr-2" />
-              Add Position
+              {t.addPosition}
             </Button>
           </div>
 
@@ -428,10 +557,18 @@ export default function Dashboard() {
                     <div className="flex items-end justify-between mb-6">
                       <div>
                         <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono mb-1">
-                          ${formatPrice(stock.price)}
+                          {formattedPrices[`${stockKey}-price`] || (() => {
+                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+                            formatPriceWithCurrency(stock.price, originalCurrency, `${stockKey}-price`)
+                            return `$${formatPrice(stock.price)}`
+                          })()}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Prev: ${formatPrice(stock.previousClose)}
+                          Prev: {formattedPrices[`${stockKey}-prevClose`] || (() => {
+                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+                            formatPriceWithCurrency(stock.previousClose, originalCurrency, `${stockKey}-prevClose`)
+                            return `$${formatPrice(stock.previousClose)}`
+                          })()}
                         </div>
                       </div>
                       
@@ -445,7 +582,11 @@ export default function Dashboard() {
                           {isPositive && <ArrowUpRight className="w-4 h-4" />}
                           {isNegative && <ArrowDownRight className="w-4 h-4" />}
                           <span className="font-mono">
-                            {isPositive ? '+' : ''}${formatPrice(stock.change)}
+                            {isPositive ? '+' : ''}{formattedPrices[`${stockKey}-change`] || (() => {
+                              const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+                              formatPriceWithCurrency(Math.abs(stock.change), originalCurrency, `${stockKey}-change`)
+                              return `$${formatPrice(Math.abs(stock.change))}`
+                            })()}
                           </span>
                         </div>
                         <div className={cn(
@@ -464,13 +605,21 @@ export default function Dashboard() {
                       <div className="text-center">
                         <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 font-medium">High</div>
                         <div className="text-sm font-bold price-positive font-mono">
-                          ${formatPrice(stock.high)}
+                          {formattedPrices[`${stockKey}-high`] || (() => {
+                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+                            formatPriceWithCurrency(stock.high, originalCurrency, `${stockKey}-high`)
+                            return `$${formatPrice(stock.high)}`
+                          })()}
                         </div>
                       </div>
                       <div className="text-center">
                         <div className="text-xs text-slate-500 dark:text-slate-400 mb-1 font-medium">Low</div>
                         <div className="text-sm font-bold price-negative font-mono">
-                          ${formatPrice(stock.low)}
+                          {formattedPrices[`${stockKey}-low`] || (() => {
+                            const originalCurrency = stock.currency || getMarketCurrency(stock.market)
+                            formatPriceWithCurrency(stock.low, originalCurrency, `${stockKey}-low`)
+                            return `$${formatPrice(stock.low)}`
+                          })()}
                         </div>
                       </div>
                       <div className="text-center">
@@ -521,19 +670,19 @@ export default function Dashboard() {
                     </div>
                     <div>
                       <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-2">
-                        No Stock Data Available
+                        {t.noStockData}
                       </h3>
                       <p className="text-slate-600 dark:text-slate-400 text-lg max-w-md mx-auto mb-6">
                         Unable to fetch stock data from available providers. This may be due to API limits or service unavailability.
                       </p>
                       <div className="space-y-3">
                         <Button 
-                          onClick={() => refetch()}
+                          onClick={() => refetchAll()}
                           className="trading-button mr-4"
                           disabled={isLoading}
                         >
                           <RefreshCw className={`w-5 h-5 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
-                          {isLoading ? 'Refreshing...' : 'Retry Fetch'}
+                          {isLoading ? t.loading : t.retryFetch}
                         </Button>
                         <div className="text-sm text-slate-500 dark:text-slate-400">
                           Free API limits may have been reached. Try again later.

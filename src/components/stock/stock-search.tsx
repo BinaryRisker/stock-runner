@@ -106,7 +106,7 @@ export function StockSearch({
           value={query}
           onChange={handleInputChange}
           onFocus={() => setIsOpen(true)}
-          className="w-full pl-10 pr-10"
+          className="w-full h-14 pl-10 pr-10 rounded-xl"
         />
         {query && (
           <Button

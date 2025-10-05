@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import React, { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Navbar } from "@/components/navbar"
 import { StockList } from "@/components/stock/stock-list"
@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { StockQuote, StockSearchResult } from "@/types/stock"
+import { useI18n } from "@/components/i18n-provider"
 import { 
   Star,
   Plus,
@@ -22,17 +23,37 @@ import { cn, formatChangePercent } from "@/lib/utils"
 
 // 模拟自选股数据
 const mockWatchlistStocks = [
-  { symbol: "AAPL", market: "US" as const, group: "科技股" },
-  { symbol: "TSLA", market: "US" as const, group: "科技股" },
-  { symbol: "MSFT", market: "US" as const, group: "科技股" },
-  { symbol: "00700", market: "HK" as const, group: "港股" },
-  { symbol: "09988", market: "HK" as const, group: "港股" },
-  { symbol: "600519", market: "CN" as const, group: "消费股" },
+  { symbol: "AAPL", market: "US" as const, group: "technology" },
+  { symbol: "TSLA", market: "US" as const, group: "technology" },
+  { symbol: "MSFT", market: "US" as const, group: "technology" },
+  { symbol: "00700", market: "HK" as const, group: "hongKongStocks" },
+  { symbol: "09988", market: "HK" as const, group: "hongKongStocks" },
+  { symbol: "600519", market: "CN" as const, group: "consumerStocks" },
 ]
 
 export default function WatchlistPage() {
+  const { t } = useI18n()
   const [watchlistStocks, setWatchlistStocks] = useState(mockWatchlistStocks)
-  const [selectedGroup, setSelectedGroup] = useState("全部")
+  const [selectedGroup, setSelectedGroup] = useState("")
+
+  // 获取翻译后的分组名称
+  const getTranslatedGroupName = (groupKey: string) => {
+    if (groupKey === "technology") return t.stockGroups.technology
+    if (groupKey === "hongKongStocks") return t.stockGroups.hongKongStocks
+    if (groupKey === "consumerStocks") return t.stockGroups.consumerStocks
+    if (groupKey === "usStocks") return t.stockGroups.usStocks
+    if (groupKey === "aStocks") return t.stockGroups.aStocks
+    if (groupKey === "financialStocks") return t.stockGroups.financialStocks
+    if (groupKey === "energyStocks") return t.stockGroups.energyStocks
+    if (groupKey === "healthcareStocks") return t.stockGroups.healthcareStocks
+    if (groupKey === "industrialStocks") return t.stockGroups.industrialStocks
+    return groupKey
+  }
+
+  // 初始化selectedGroup为翻译后的"全部"
+  React.useEffect(() => {
+    setSelectedGroup(t.all)
+  }, [t.all])
   const [searchQuery, setSearchQuery] = useState("")
 
   // 获取自选股行情数据
@@ -59,12 +80,13 @@ export default function WatchlistPage() {
   })
 
   // 获取分组列表
-  const groups = ["全部", ...Array.from(new Set(watchlistStocks.map(s => s.group)))]
+  const groups = [t.all, ...Array.from(new Set(watchlistStocks.map(s => getTranslatedGroupName(s.group))))]
 
   // 过滤股票数据
   const filteredStocks = stocksData?.filter(stock => {
-    const matchesGroup = selectedGroup === "全部" || 
-      watchlistStocks.find(w => w.symbol === stock.symbol && w.market === stock.market)?.group === selectedGroup
+    const stockItem = watchlistStocks.find(w => w.symbol === stock.symbol && w.market === stock.market)
+    const matchesGroup = selectedGroup === t.all || 
+      (stockItem && getTranslatedGroupName(stockItem.group) === selectedGroup)
     
     const matchesSearch = !searchQuery || 
       stock.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -88,10 +110,15 @@ export default function WatchlistPage() {
     
     const exists = watchlistStocks.some(s => s.symbol === stock.symbol && s.market === market)
     if (!exists) {
+      // 根据市场分配默认分组键
+      const groupKey = market === 'US' ? 'usStocks' : 
+                      market === 'HK' ? 'hongKongStocks' : 
+                      'aStocks'
+      
       setWatchlistStocks(prev => [...prev, { 
         symbol: stock.symbol, 
         market, 
-        group: market === 'US' ? '美股' : market === 'HK' ? '港股' : 'A股'
+        group: groupKey
       }])
     }
   }
@@ -113,10 +140,10 @@ export default function WatchlistPage() {
           <div>
             <h1 className="text-3xl font-bold text-foreground flex items-center space-x-3">
               <Star className="h-8 w-8 text-yellow-500" />
-              <span>我的自选股</span>
+              <span>{t.myWatchlist}</span>
             </h1>
             <p className="text-muted-foreground mt-1">
-              管理和监控您关注的股票
+              {t.manageAndMonitorStocks}
             </p>
           </div>
         </div>
@@ -128,7 +155,7 @@ export default function WatchlistPage() {
               <CardContent className="p-4">
                 <div className="flex items-center space-x-2">
                   <Star className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm text-muted-foreground">总计</span>
+                  <span className="text-sm text-muted-foreground">{t.total}</span>
                 </div>
                 <div className="text-2xl font-bold mt-1">{stats.total}</div>
               </CardContent>
@@ -138,7 +165,7 @@ export default function WatchlistPage() {
               <CardContent className="p-4">
                 <div className="flex items-center space-x-2">
                   <TrendingUp className="h-4 w-4 text-red-500" />
-                  <span className="text-sm text-muted-foreground">上涨</span>
+                  <span className="text-sm text-muted-foreground">{t.up}</span>
                 </div>
                 <div className="text-2xl font-bold mt-1 text-red-500">{stats.up}</div>
               </CardContent>
@@ -148,7 +175,7 @@ export default function WatchlistPage() {
               <CardContent className="p-4">
                 <div className="flex items-center space-x-2">
                   <TrendingDown className="h-4 w-4 text-green-600" />
-                  <span className="text-sm text-muted-foreground">下跌</span>
+                  <span className="text-sm text-muted-foreground">{t.down}</span>
                 </div>
                 <div className="text-2xl font-bold mt-1 text-green-600">{stats.down}</div>
               </CardContent>
@@ -157,7 +184,7 @@ export default function WatchlistPage() {
             <Card>
               <CardContent className="p-4">
                 <div className="flex items-center space-x-2">
-                  <span className="text-sm text-muted-foreground">平均涨幅</span>
+                  <span className="text-sm text-muted-foreground">{t.avgChange}</span>
                 </div>
                 <div className={cn(
                   "text-2xl font-bold mt-1",
@@ -178,13 +205,13 @@ export default function WatchlistPage() {
               <CardHeader>
                 <CardTitle className="text-lg flex items-center space-x-2">
                   <Plus className="h-5 w-5" />
-                  <span>添加股票</span>
+                  <span>{t.addStock}</span>
                 </CardTitle>
               </CardHeader>
               <CardContent>
                 <StockSearch 
                   onSelectStock={handleAddStock}
-                  placeholder="搜索股票..."
+                  placeholder={t.searchStocks}
                 />
               </CardContent>
             </Card>
@@ -192,7 +219,7 @@ export default function WatchlistPage() {
             {/* 分组筛选 */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">分组筛选</CardTitle>
+                <CardTitle className="text-lg">{t.groupFilter}</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="space-y-2">
@@ -204,9 +231,9 @@ export default function WatchlistPage() {
                       onClick={() => setSelectedGroup(group)}
                     >
                       {group}
-                      {group !== "全部" && (
+                      {group !== t.all && (
                         <span className="ml-auto text-xs">
-                          {watchlistStocks.filter(s => s.group === group).length}
+                          {watchlistStocks.filter(s => getTranslatedGroupName(s.group) === group).length}
                         </span>
                       )}
                     </Button>
@@ -218,16 +245,16 @@ export default function WatchlistPage() {
             {/* 快速操作 */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">快速操作</CardTitle>
+                <CardTitle className="text-lg">{t.quickActions}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 <Button variant="outline" className="w-full justify-start">
                   <FolderPlus className="h-4 w-4 mr-2" />
-                  新建分组
+                  {t.newGroup}
                 </Button>
                 <Button variant="outline" className="w-full justify-start">
                   <Trash2 className="h-4 w-4 mr-2" />
-                  批量删除
+                  {t.batchDelete}
                 </Button>
               </CardContent>
             </Card>
@@ -242,14 +269,14 @@ export default function WatchlistPage() {
                   <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input
-                      placeholder="搜索自选股..."
+                      placeholder={t.searchWatchlist}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="pl-10"
                     />
                   </div>
                   <Button variant="outline" size="sm">
-                    排序
+                    {t.sort}
                   </Button>
                 </div>
               </CardContent>
@@ -269,15 +296,15 @@ export default function WatchlistPage() {
                   <CardContent className="p-12 text-center">
                     <Star className="h-16 w-16 mx-auto mb-4 text-muted-foreground opacity-50" />
                     <h3 className="text-lg font-medium text-foreground mb-2">
-                      {searchQuery ? "未找到匹配的股票" : "自选股为空"}
+                      {searchQuery ? t.noMatchingStocks : t.watchlistEmpty}
                     </h3>
                     <p className="text-sm text-muted-foreground mb-4">
-                      {searchQuery ? "尝试使用其他关键词搜索" : "添加一些股票到自选股开始监控"}
+                      {searchQuery ? t.tryOtherKeywords : t.addStocksToStart}
                     </p>
                     {!searchQuery && (
                       <Button>
                         <Plus className="h-4 w-4 mr-2" />
-                        添加股票
+                        {t.addStock}
                       </Button>
                     )}
                   </CardContent>

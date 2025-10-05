@@ -6,7 +6,6 @@
 
 import { IStockDataProvider } from './index';
 import { YahooFinanceProvider } from './yahoo';
-import { MockStockDataProvider } from './mock';
 import { AlphaVantageProvider } from './alphavantage';
 import { FinnhubProvider } from './finnhub';
 import { HybridDataProvider } from './hybrid';
@@ -21,7 +20,7 @@ import { AkShareProvider } from './akshare';
  * Create stock data provider instance
  * Switch between providers via env variable
  */
-export function createStockDataProvider(): IStockDataProvider {
+export function createStockDataProvider(preferences?: { US?: string[]; HK?: string[]; CN?: string[] }): IStockDataProvider {
   const providerType = process.env.STOCK_DATA_PROVIDER || 'hybrid'; // 默认使用混合提供者
 
   switch (providerType) {
@@ -53,11 +52,8 @@ export function createStockDataProvider(): IStockDataProvider {
       return new AkShareProvider(process.env.AKSHARE_BASE_URL, process.env.AKSHARE_API_KEY);
     
     case 'hybrid':
-      return new HybridDataProvider();
+      return new HybridDataProvider(preferences);
     
-    case 'mock':
-      return new MockStockDataProvider();
-
     default:
       console.warn(`Unsupported stock data provider: ${providerType}, falling back to hybrid provider`);
       return new HybridDataProvider();
@@ -70,7 +66,11 @@ let providerInstance: IStockDataProvider | null = null;
 /**
  * Get or create data provider instance
  */
-export function getStockDataProvider(): IStockDataProvider {
+export function getStockDataProvider(preferences?: { US?: string[]; HK?: string[]; CN?: string[] }): IStockDataProvider {
+  // 如果传入了偏好，则返回一个新的带偏好的实例，避免污染全局单例
+  if (preferences) {
+    return createStockDataProvider(preferences);
+  }
   if (!providerInstance) {
     providerInstance = createStockDataProvider();
   }

@@ -13,6 +13,8 @@ import { ComprehensiveSearchProvider } from './comprehensive-search';
 import { IEXCloudProvider } from './iex-cloud';
 import { PolygonProvider } from './polygon';
 import { TwelveDataProvider } from './twelve-data';
+import { AkShareProvider } from './akshare';
+import { TushareProvider } from './tushare';
 import {
   StockQuote,
   OHLCData,
@@ -28,26 +30,47 @@ export class HybridDataProvider implements IStockDataProvider {
   private chineseProviders: IStockDataProvider[];
   private searchProvider: ComprehensiveSearchProvider;
 
-  constructor() {
-    // 国际股票数据提供者（美股、港股）
-    this.providers = [
-      new IEXCloudProvider(process.env.IEX_CLOUD_API_KEY || 'demo'), // IEX Cloud优先，美股数据质量高
-      new TwelveDataProvider(process.env.TWELVE_DATA_API_KEY || 'demo'), // Twelve Data支持全球市场
-      new PolygonProvider(process.env.POLYGON_API_KEY || 'demo'), // Polygon高质量美股数据
-      new FinnhubProvider(process.env.FINNHUB_API_KEY || 'demo'), // Finnhub作为备选
-      new AlphaVantageProvider(process.env.ALPHA_VANTAGE_API_KEY || 'demo'),
-      new SinaFinanceProvider(), // 新浪财经支持美股和港股
-      new TencentStockProvider(), // 腾讯股票支持美股和港股
-    ];
-
-    // 中国A股专用数据提供者
-    this.chineseProviders = [
-      new SinaFinanceProvider(), // 新浪财经优先，覆盖全面
-      new TencentStockProvider(), // 腾讯股票作为备选
-      new NetEaseFinanceProvider(), // 网易财经专门针对A股
-    ];
+  /**
+   * 可选的优先级配置，按市场重排数据源顺序
+   */
+  constructor(preferences?: { US?: string[]; HK?: string[]; CN?: string[] }) {
+    // 创建所有可用的数据提供者实例，安全地处理构造函数错误
+    const providerMap: Record<string, IStockDataProvider | null> = {};
     
-    // 综合搜索提供者
+    // 安全创建AkShare实例
+    try {
+      providerMap['akshare'] = new AkShareProvider(process.env.AKSHARE_BASE_URL, process.env.AKSHARE_API_KEY);
+    } catch (error) {
+      console.warn('AkShare数据源不可用:', error instanceof Error ? error.message : error);
+      providerMap['akshare'] = null;
+    }
+    
+    // 安全创建Tushare实例
+    try {
+      providerMap['tushare'] = new TushareProvider(process.env.TUSHARE_API_KEY);
+    } catch (error) {
+      console.warn('Tushare数据源不可用:', error instanceof Error ? error.message : error);
+      providerMap['tushare'] = null;
+    }
+    
+    // 其他数据源（这些不需要特殊配置）
+    providerMap['sina'] = new SinaFinanceProvider();
+    providerMap['tencent'] = new TencentStockProvider();
+    providerMap['iexcloud'] = new IEXCloudProvider(process.env.IEX_CLOUD_API_KEY || 'demo');
+    providerMap['twelvedata'] = new TwelveDataProvider(process.env.TWELVE_DATA_API_KEY || 'demo');
+    providerMap['polygon'] = new PolygonProvider(process.env.POLYGON_API_KEY || 'demo');
+    providerMap['finnhub'] = new FinnhubProvider(process.env.FINNHUB_API_KEY || 'demo');
+    providerMap['alphavantage'] = new AlphaVantageProvider(process.env.ALPHA_VANTAGE_API_KEY || 'demo');
+    providerMap['netease'] = new NetEaseFinanceProvider();
+
+    // 国际股票数据提供者（美股、港股）- 根据preferences排序，过滤掉null值
+    const usPreferences = preferences?.US || ['akshare', 'tushare', 'sina', 'tencent', 'alphavantage', 'iexcloud', 'twelvedata', 'polygon', 'finnhub'];
+    this.providers = usPreferences.map(name => providerMap[name]).filter((provider): provider is IStockDataProvider => provider !== null);
+
+    // 中国A股专用数据提供者 - 根据preferences排序，过滤掉null值
+    const cnPreferences = preferences?.CN || ['akshare', 'tushare', 'sina', 'tencent', 'netease'];
+    this.chineseProviders = cnPreferences.map(name => providerMap[name]).filter((provider): provider is IStockDataProvider => provider !== null);
+
     this.searchProvider = new ComprehensiveSearchProvider();
   }
 

@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useTheme } from "@/components/theme-provider"
+import { useI18n } from "@/components/i18n-provider"
+import { LanguageCurrencySwitcher } from "@/components/language-currency-switcher"
 import { cn } from "@/lib/utils"
 import { 
   BarChart3,
@@ -23,19 +25,20 @@ import {
   Activity
 } from "lucide-react"
 
-const navigation = [
-  { name: "Dashboard", href: "/", icon: BarChart3 },
-  { name: "Watchlist", href: "/watchlist", icon: Star },
-  { name: "AI Analysis", href: "/ai-chat", icon: MessageSquare },
-  { name: "Alerts", href: "/alerts", icon: Bell },
-  { name: "Settings", href: "/settings", icon: Settings },
-]
-
 export function Navbar() {
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
+  const { t } = useI18n()
+
+  const navigation = [
+    { name: t.dashboard, href: "/", icon: BarChart3 },
+    { name: t.watchlist, href: "/watchlist", icon: Star },
+    { name: t.aiAnalysis, href: "/ai-chat", icon: MessageSquare },
+    { name: t.alerts, href: "/alerts", icon: Bell },
+    { name: t.settings, href: "/settings", icon: Settings },
+  ]
 
   const toggleTheme = () => {
     setTheme(theme === "dark" ? "light" : "dark")
@@ -54,13 +57,13 @@ export function Navbar() {
               <div className="absolute -top-1 -right-1 w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
             </div>
             <div className="hidden sm:block">
-              <div className="text-lg font-bold text-white">Stock Runner</div>
-              <div className="text-xs text-slate-400">Professional Trading</div>
+              <div className="text-lg font-bold text-slate-900 dark:text-white">Stock Runner</div>
+              <div className="text-xs text-slate-600 dark:text-slate-400">Professional Trading</div>
               </div>
             </Link>
 
           {/* Desktop Navigation - 水平排列 */}
-          <div className="hidden md:flex items-center space-x-1 flex-shrink-0">
+          <div className="hidden md:flex items-center space-x-1 flex-shrink-0 ml-8">
             {navigation.map((item) => {
               const isActive = pathname === item.href
               const Icon = item.icon
@@ -83,7 +86,7 @@ export function Navbar() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <Input
                 type="text"
-                placeholder="Search stocks, crypto, forex..."
+                placeholder={t.searchStocks}
                 className="trading-input pl-10 bg-white/10 border-white/20 text-white placeholder:text-slate-400 focus:bg-white/20"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -93,6 +96,9 @@ export function Navbar() {
 
           {/* Right Actions - 水平排列 */}
           <div className="flex items-center space-x-2 flex-shrink-0">
+            {/* 语言和货币切换器 */}
+            <LanguageCurrencySwitcher />
+            
             <Button
               variant="ghost"
               size="icon"

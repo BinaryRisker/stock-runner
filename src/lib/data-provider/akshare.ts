@@ -13,7 +13,11 @@ export class AkShareProvider implements IStockDataProvider {
   private baseUrl: string;
   private apiKey?: string;
 
-  constructor(baseUrl: string = '/api/akshare', apiKey?: string) {
+  constructor(baseUrl?: string, apiKey?: string) {
+    // 如果没有提供baseUrl或baseUrl无效，则抛出错误以便fallback到其他数据源
+    if (!baseUrl || baseUrl.startsWith('/api/akshare')) {
+      throw new Error('AkShare需要有效的baseUrl配置，当前使用fallback数据源');
+    }
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
   }

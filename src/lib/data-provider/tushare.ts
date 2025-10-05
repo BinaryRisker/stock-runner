@@ -11,7 +11,11 @@ export class TushareProvider implements IStockDataProvider {
   private apiKey: string;
   private baseUrl = 'http://api.tushare.pro';
 
-  constructor(apiKey: string = 'demo') {
+  constructor(apiKey?: string) {
+    // 如果没有提供有效的API key，则抛出错误以便fallback到其他数据源
+    if (!apiKey || apiKey === 'demo' || apiKey.length < 10) {
+      throw new Error('Tushare需要有效的API token，当前使用fallback数据源');
+    }
     this.apiKey = apiKey;
   }
 

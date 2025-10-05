@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google'
 import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { QueryClientProvider } from '@/components/query-provider'
+import { I18nProvider } from '@/components/i18n-provider'
 
 const inter = Inter({ 
   subsets: ['latin'],
@@ -79,11 +80,13 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <QueryClientProvider>
-            <div className="relative min-h-screen bg-background text-foreground">
-              {children}
-            </div>
-          </QueryClientProvider>
+          <I18nProvider>
+            <QueryClientProvider>
+              <div className="relative min-h-screen bg-background text-foreground">
+                {children}
+              </div>
+            </QueryClientProvider>
+          </I18nProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { useI18n } from "@/components/i18n-provider"
 import { cn } from "@/lib/utils"
 import { 
   MessageSquare,
@@ -28,26 +29,27 @@ interface Message {
 }
 
 const suggestedQuestions = [
-  "分析一下苹果股票的技术面",
-  "现在适合买入特斯拉吗？",
-  "腾讯和阿里巴巴哪个更有投资价值？",
-  "美股科技股的整体走势如何？",
-  "如何设置合理的止损位？",
-  "当前市场有什么投资机会？"
+  "suggestedQuestion1",
+  "suggestedQuestion2", 
+  "suggestedQuestion3",
+  "suggestedQuestion4",
+  "suggestedQuestion5",
+  "suggestedQuestion6"
 ]
 
 const quickActions = [
-  { label: "技术分析", icon: BarChart3, prompt: "请帮我分析一下 AAPL 的技术指标" },
-  { label: "基本面分析", icon: TrendingUp, prompt: "分析一下腾讯的基本面情况" },
-  { label: "投资建议", icon: Lightbulb, prompt: "现在有什么好的投资建议吗？" },
+  { label: "technicalAnalysis", icon: BarChart3, prompt: "technicalAnalysisPrompt" },
+  { label: "fundamentalAnalysis", icon: TrendingUp, prompt: "fundamentalAnalysisPrompt" },
+  { label: "investmentAdvice", icon: Lightbulb, prompt: "investmentAdvicePrompt" },
 ]
 
 export default function AIChatPage() {
+  const { t } = useI18n()
   const [messages, setMessages] = useState<Message[]>([
     {
       id: '1',
       role: 'assistant',
-      content: '您好！我是您的AI股票分析助手。我可以帮您分析股票的技术面、基本面，提供投资建议，并回答各种股票相关问题。请告诉我您想了解什么？',
+      content: t.aiWelcomeMessage,
       timestamp: Date.now()
     }
   ])
@@ -147,12 +149,14 @@ export default function AIChatPage() {
   }
 
   // 使用建议问题
-  const handleSuggestedQuestion = (question: string) => {
+  const handleSuggestedQuestion = (questionKey: string) => {
+    const question = t[questionKey as keyof typeof t] as string
     handleSendMessage(question)
   }
 
   // 快速操作
-  const handleQuickAction = (prompt: string) => {
+  const handleQuickAction = (promptKey: string) => {
+    const prompt = t[promptKey as keyof typeof t] as string
     handleSendMessage(prompt)
   }
 
@@ -168,10 +172,10 @@ export default function AIChatPage() {
           </div>
           <div>
             <h1 className="text-3xl font-bold text-foreground">
-              AI智能分析
+              {t.aiIntelligentAnalysis}
             </h1>
             <p className="text-muted-foreground">
-              专业的股票分析AI助手，为您提供深度投资洞察
+              {t.professionalStockAnalysisAI}
             </p>
           </div>
         </div>
@@ -182,7 +186,7 @@ export default function AIChatPage() {
             {/* 快速操作 */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">快速分析</CardTitle>
+                <CardTitle className="text-lg">{t.quickAnalysis}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 {quickActions.map((action, index) => (
@@ -194,7 +198,7 @@ export default function AIChatPage() {
                     disabled={isLoading}
                   >
                     <action.icon className="h-4 w-4 mr-2" />
-                    {action.label}
+                    {t[action.label as keyof typeof t] as string}
                   </Button>
                 ))}
               </CardContent>
@@ -203,17 +207,17 @@ export default function AIChatPage() {
             {/* 建议问题 */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">热门问题</CardTitle>
+                <CardTitle className="text-lg">{t.popularQuestions}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                {suggestedQuestions.map((question, index) => (
+                {suggestedQuestions.map((questionKey, index) => (
                   <button
                     key={index}
                     className="w-full text-left p-2 rounded-md text-sm hover:bg-accent transition-colors"
-                    onClick={() => handleSuggestedQuestion(question)}
+                    onClick={() => handleSuggestedQuestion(questionKey)}
                     disabled={isLoading}
                   >
-                    {question}
+                    {t[questionKey as keyof typeof t] as string}
                   </button>
                 ))}
               </CardContent>
@@ -251,7 +255,7 @@ export default function AIChatPage() {
                         {message.isLoading ? (
                           <div className="flex items-center space-x-2">
                             <Loader2 className="h-4 w-4 animate-spin" />
-                            <span className="text-sm">AI正在思考...</span>
+                            <span className="text-sm">{t.aiThinking}</span>
                           </div>
                         ) : (
                           <div className="text-sm whitespace-pre-wrap">
@@ -280,7 +284,7 @@ export default function AIChatPage() {
                 <div className="flex space-x-2">
                   <Input
                     ref={inputRef}
-                    placeholder="输入您的问题，比如：分析一下苹果股票..."
+                    placeholder={t.enterQuestion}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyPress={handleKeyPress}
@@ -301,10 +305,10 @@ export default function AIChatPage() {
                 </div>
                 
                 <div className="flex items-center justify-between mt-2 text-xs text-muted-foreground">
-                  <span>按 Enter 发送，Shift + Enter 换行</span>
+                  <span>{t.pressEnterToSend}</span>
                   <Badge variant="secondary" className="text-xs">
                     <Sparkles className="h-3 w-3 mr-1" />
-                    AI助手在线
+                    {t.aiAssistantOnline}
                   </Badge>
                 </div>
               </div>

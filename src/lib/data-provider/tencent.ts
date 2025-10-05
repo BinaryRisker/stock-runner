@@ -84,6 +84,7 @@ export class TencentStockProvider implements IStockDataProvider {
         open: open || price,
         previousClose,
         timestamp: Date.now(),
+        currency: market === 'US' ? 'USD' : market === 'HK' ? 'HKD' : 'CNY',
       };
     } catch (error) {
       console.error('Error parsing Tencent quote data:', error);

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { useI18n } from "@/components/i18n-provider"
 import { 
   Bell,
   Plus,
@@ -73,6 +74,7 @@ const mockAlerts: Alert[] = [
 ]
 
 export default function AlertsPage() {
+  const { t } = useI18n()
   const [alerts, setAlerts] = useState<Alert[]>(mockAlerts)
   const [filter, setFilter] = useState<'all' | 'active' | 'triggered'>('all')
 
@@ -97,11 +99,11 @@ export default function AlertsPage() {
   const getAlertTypeLabel = (type: Alert['type']) => {
     switch (type) {
       case 'price':
-        return '价格预警'
+        return t.priceAlert
       case 'change_percent':
-        return '涨跌幅预警'
+        return t.changePercentAlert
       case 'technical':
-        return '技术指标预警'
+        return t.technicalAlert
     }
   }
 
@@ -133,15 +135,15 @@ export default function AlertsPage() {
           <div>
             <h1 className="text-3xl font-bold text-foreground flex items-center space-x-3">
               <Bell className="h-8 w-8 text-orange-500" />
-              <span>预警中心</span>
+              <span>{t.alertCenter}</span>
             </h1>
             <p className="text-muted-foreground mt-1">
-              设置和管理您的股票价格预警
+              {t.setAndManageAlerts}
             </p>
           </div>
           <Button>
             <Plus className="h-4 w-4 mr-2" />
-            新建预警
+            {t.newAlert}
           </Button>
         </div>
 
@@ -151,7 +153,7 @@ export default function AlertsPage() {
             <CardContent className="p-4">
               <div className="flex items-center space-x-2">
                 <Bell className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">总预警</span>
+                <span className="text-sm text-muted-foreground">{t.totalAlerts}</span>
               </div>
               <div className="text-2xl font-bold mt-1">{stats.total}</div>
             </CardContent>
@@ -161,7 +163,7 @@ export default function AlertsPage() {
             <CardContent className="p-4">
               <div className="flex items-center space-x-2">
                 <CheckCircle className="h-4 w-4 text-green-500" />
-                <span className="text-sm text-muted-foreground">活跃中</span>
+                <span className="text-sm text-muted-foreground">{t.active}</span>
               </div>
               <div className="text-2xl font-bold mt-1 text-green-500">{stats.active}</div>
             </CardContent>
@@ -171,7 +173,7 @@ export default function AlertsPage() {
             <CardContent className="p-4">
               <div className="flex items-center space-x-2">
                 <AlertTriangle className="h-4 w-4 text-orange-500" />
-                <span className="text-sm text-muted-foreground">已触发</span>
+                <span className="text-sm text-muted-foreground">{t.triggered}</span>
               </div>
               <div className="text-2xl font-bold mt-1 text-orange-500">{stats.triggered}</div>
             </CardContent>
@@ -181,7 +183,7 @@ export default function AlertsPage() {
             <CardContent className="p-4">
               <div className="flex items-center space-x-2">
                 <XCircle className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">已暂停</span>
+                <span className="text-sm text-muted-foreground">{t.paused}</span>
               </div>
               <div className="text-2xl font-bold mt-1 text-muted-foreground">{stats.inactive}</div>
             </CardContent>
@@ -193,12 +195,12 @@ export default function AlertsPage() {
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center space-x-4">
-                <span className="text-sm font-medium">筛选：</span>
+                <span className="text-sm font-medium">{t.filter}：</span>
                 <div className="flex space-x-2">
                   {[
-                    { key: 'all', label: '全部' },
-                    { key: 'active', label: '活跃中' },
-                    { key: 'triggered', label: '已触发' }
+                    { key: 'all', label: t.all },
+                    { key: 'active', label: t.active },
+                    { key: 'triggered', label: t.triggered }
                   ].map(({ key, label }) => (
                     <Button
                       key={key}
@@ -242,10 +244,10 @@ export default function AlertsPage() {
                               {alert.symbol}
                             </h3>
                             <Badge variant="secondary">
-                              {alert.market === 'US' ? '美股' : alert.market === 'HK' ? '港股' : 'A股'}
+                              {alert.market === 'US' ? t.market.US : alert.market === 'HK' ? t.market.HK : t.market.CN}
                             </Badge>
                             <Badge variant={alert.triggered ? "destructive" : alert.isActive ? "default" : "secondary"}>
-                              {alert.triggered ? "已触发" : alert.isActive ? "活跃" : "暂停"}
+                              {alert.triggered ? t.triggered : alert.isActive ? t.active : t.paused}
                             </Badge>
                           </div>
                           <p className="text-sm text-muted-foreground mb-2">
@@ -259,7 +261,7 @@ export default function AlertsPage() {
                               {getConditionLabel(alert.condition, alert.value, alert.type)}
                             </span>
                             <span className="text-muted-foreground">
-                              创建于 {alert.createdAt.toLocaleDateString('zh-CN')}
+                              {t.createdOn} {alert.createdAt.toLocaleDateString('zh-CN')}
                             </span>
                           </div>
                         </div>
@@ -297,16 +299,16 @@ export default function AlertsPage() {
                 <CardContent className="p-12 text-center">
                   <Bell className="h-16 w-16 mx-auto mb-4 text-muted-foreground opacity-50" />
                   <h3 className="text-lg font-medium text-foreground mb-2">
-                    {filter === 'all' ? '暂无预警' : 
-                     filter === 'active' ? '暂无活跃预警' : '暂无触发的预警'}
+                    {filter === 'all' ? t.noAlerts : 
+                     filter === 'active' ? t.noActiveAlerts : t.noTriggeredAlerts}
                   </h3>
                   <p className="text-sm text-muted-foreground mb-4">
-                    {filter === 'all' ? '创建您的第一个股票预警' : '尝试切换其他筛选条件'}
+                    {filter === 'all' ? t.createFirstAlert : t.tryOtherFilters}
                   </p>
                   {filter === 'all' && (
                     <Button>
                       <Plus className="h-4 w-4 mr-2" />
-                      新建预警
+                      {t.newAlert}
                     </Button>
                   )}
                 </CardContent>

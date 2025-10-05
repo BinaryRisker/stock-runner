@@ -104,6 +104,22 @@ export function getMarketName(market: string): string {
 }
 
 /**
+ * 根据市场获取默认货币
+ */
+export function getMarketCurrency(market: string): string {
+  switch (market) {
+    case 'US':
+      return 'USD'
+    case 'HK':
+      return 'HKD'
+    case 'CN':
+      return 'CNY'
+    default:
+      return 'USD'
+  }
+}
+
+/**
  * 防抖函数
  */
 export function debounce<T extends (...args: any[]) => any>(

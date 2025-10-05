@@ -84,6 +84,7 @@ export class SinaFinanceProvider implements IStockDataProvider {
         open,
         previousClose,
         timestamp: Date.now(),
+        currency: market === 'US' ? 'USD' : market === 'HK' ? 'HKD' : 'CNY',
       };
     } catch (error) {
       console.error('Error parsing Sina quote data:', error);

@@ -19,6 +19,7 @@ export interface StockQuote {
   open: number;
   previousClose: number;
   timestamp: number;
+  currency?: string; // 添加货币字段
 }
 
 export interface OHLCData {
