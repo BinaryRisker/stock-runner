@@ -1,0 +1,85 @@
+// Global Stock Analysis Agent - MVP Database Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User Table - MVP: Single user support
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  watchlists    Watchlist[]
+  alerts        Alert[]
+  chatHistories ChatHistory[]
+}
+
+// Watchlist Table - User's stock watchlist
+model Watchlist {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  symbol    String
+  market    String   // US, HK, CN
+  groupName String?  // Optional grouping
+  addedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, symbol, market])
+  @@index([userId])
+}
+
+// Alert Table - Price alerts configuration
+model Alert {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  symbol      String
+  market      String
+  alertType   String    // price, change_percent, technical
+  condition   String    // JSON string: {"operator": ">=", "value": 150}
+  isActive    Boolean   @default(true)
+  triggeredAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+}
+
+// Chat History Table - AI conversation history
+model ChatHistory {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  role      String   // user, assistant, system
+  content   String
+  metadata  String?  // JSON string for additional data
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// Stock Info Cache Table - Company basic information cache
+model StockInfo {
+  id          Int      @id @default(autoincrement())
+  symbol      String
+  market      String
+  name        String
+  exchange    String?
+  sector      String?
+  industry    String?
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@unique([symbol, market])
+  @@index([symbol])
+}
