@@ -7,7 +7,7 @@ import { StockSearch } from "@/components/stock/stock-search"
 import { AddStockModal } from "@/components/add-stock-modal"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { StockQuote, StockSearchResult } from "@/types/stock"
+import { StockQuote, StockSearchResult, Market } from "@/types/stock"
 import { useI18n } from "@/components/i18n-provider"
 import {
   TrendingUp,

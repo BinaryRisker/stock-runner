@@ -1,16 +1,18 @@
-# Stock Runner - Global Stock Analysis AI Agent (MVP)
+# Stock Runner - Global Stock Analysis AI Agent
 
-A Next.js-based stock analysis platform with AI-powered insights for US, Hong Kong, and China markets.
+A Next.js-based intelligent stock analysis platform with multi-source data aggregation and AI-powered insights for global markets (US, Hong Kong, and China).
 
 ## Features
 
-- Real-time stock quotes (US/HK/CN markets)
-- Historical price data and charts
-- Technical analysis (MA, MACD, RSI, Bollinger Bands)
-- AI-powered chat assistant
-- Stock watchlist management
-- Price alerts
-- Multi-market support
+- **Multi-Source Data Aggregation**: Intelligent hybrid data provider with support for 18+ data sources
+- **Real-time Stock Quotes**: Live market data from US/HK/CN markets with configurable data source priorities
+- **International Support**: Full i18n (Chinese/English) with automatic currency conversion
+- **Historical Data & Charts**: Interactive price charts with TradingView lightweight-charts
+- **Technical Analysis**: MA, MACD, RSI, Bollinger Bands indicators
+- **AI-Powered Assistant**: LangChain-based chat agent for market insights
+- **Smart Watchlist**: Database-backed stock tracking with persistence
+- **Price Alerts**: Customizable price monitoring and notifications
+- **User Settings**: Configurable data sources, refresh intervals, and preferences
 
 ## Tech Stack
 
@@ -33,9 +35,18 @@ A Next.js-based stock analysis platform with AI-powered insights for US, Hong Ko
 - OpenAI GPT-4o-mini
 - Custom AI Agents (Technical Analyst, Data Analyst)
 
-### Data Sources
-- Yahoo Finance API (MVP)
-- Extensible to Finnhub/AllTick
+### Data Sources (Hybrid Multi-Provider System)
+**US Market Providers**:
+- Yahoo Finance (Free, default)
+- Alpha Vantage, Finnhub, IEX Cloud, Polygon, Twelve Data, Quandl
+
+**HK/CN Market Providers**:
+- Yahoo Finance (Free, default for HK)
+- Netease Finance, Tencent Finance, Sina Finance (CN markets)
+- Tushare, AkShare (Professional CN data)
+- Tiantian Fund API (CN fund data)
+
+**Smart Provider Selection**: Automatic fallback and load balancing across multiple sources
 
 ## Project Structure
 
@@ -44,17 +55,29 @@ stock-runner/
 ├── src/
 │   ├── app/                      # Next.js App Router
 │   │   ├── api/                  # API Routes
-│   │   │   ├── stocks/           # Stock data APIs
+│   │   │   ├── stocks/           # Stock data (quote, history, search)
 │   │   │   ├── watchlist/        # Watchlist CRUD
 │   │   │   ├── alerts/           # Alert management
+│   │   │   ├── settings/         # User settings & preferences
+│   │   │   ├── exchange-rates/   # Currency conversion
 │   │   │   └── ai/               # AI chat & analysis
+│   │   ├── components/           # React components
 │   │   └── globals.css
 │   ├── lib/                      # Core libraries (Abstraction Layers)
 │   │   ├── db/                   # Database layer (SQLite → PostgreSQL)
 │   │   ├── cache/                # Cache layer (Memory → Redis)
-│   │   ├── data-provider/        # Data source layer (Yahoo → Finnhub)
+│   │   ├── data-provider/        # Data source layer (18+ providers)
+│   │   │   ├── hybrid.ts         # Intelligent multi-source aggregator
+│   │   │   ├── yahoo.ts          # Yahoo Finance
+│   │   │   ├── akshare.ts        # AkShare (CN markets)
+│   │   │   ├── tiantian-fund.ts  # Tiantian Fund API
+│   │   │   └── ...               # 15+ other providers
 │   │   ├── ai/                   # AI agents & tools
 │   │   └── utils/                # Utilities (technical indicators, formatters)
+│   ├── components/               # UI components
+│   │   ├── i18n-provider.tsx     # Internationalization
+│   │   ├── stock/                # Stock-related components
+│   │   └── ui/                   # Base UI components
 │   └── types/                    # TypeScript type definitions
 ├── prisma/
 │   └── schema.prisma             # Database schema
@@ -91,13 +114,33 @@ Edit `.env.local` and add your API keys:
 ```bash
 # Database
 DATABASE_URL="file:./data/stock-runner.db"
+DATABASE_TYPE="sqlite"
 
 # OpenAI (Required for AI features)
 OPENAI_API_KEY="sk-xxx"
+OPENAI_MODEL="gpt-4o-mini"
+
+# Stock Data Provider (Default: hybrid)
+STOCK_DATA_PROVIDER="hybrid"  # Options: hybrid, yahoo, finnhub, alphavantage, etc.
+
+# Optional: API keys for premium data sources
+# FINNHUB_API_KEY="xxx"
+# ALPHA_VANTAGE_API_KEY="xxx"
+# IEX_CLOUD_API_KEY="xxx"
+# POLYGON_API_KEY="xxx"
+# TWELVE_DATA_API_KEY="xxx"
+# QUANDL_API_KEY="xxx"
+# TUSHARE_API_KEY="xxx"
+# AKSHARE_BASE_URL="http://localhost:8080"
+# AKSHARE_API_KEY="xxx"
 
 # Feature Flags
 ENABLE_AI_CHAT="true"
 ENABLE_ALERTS="true"
+ENABLE_TECH_ANALYSIS="true"
+
+# Default User (MVP: Single user mode)
+DEFAULT_USER_ID="1"
 ```
 
 4. **Initialize database**
@@ -147,20 +190,27 @@ pnpm db:generate      # Generate Prisma Client
 - `GET /api/stocks/search?q=Apple` - Search stocks
 
 ### Watchlist
-- `GET /api/watchlist` - Get watchlist
-- `POST /api/watchlist` - Add stock
-- `DELETE /api/watchlist?id=123` - Remove stock
+- `GET /api/watchlist` - Get user's watchlist
+- `POST /api/watchlist` - Add stock to watchlist
+- `DELETE /api/watchlist?id=123` - Remove stock from watchlist
+
+### Settings
+- `GET /api/settings` - Get user settings
+- `POST /api/settings` - Update user settings (data sources, preferences, selected stocks)
+
+### Exchange Rates
+- `GET /api/exchange-rates?from=USD&to=CNY&amount=100` - Currency conversion
 
 ### Alerts
 - `GET /api/alerts` - Get all alerts
-- `POST /api/alerts` - Create alert
+- `POST /api/alerts` - Create price alert
 - `DELETE /api/alerts?id=123` - Delete alert
 - `PATCH /api/alerts?id=123` - Update alert
 
 ### AI
 - `POST /api/ai/chat` - Chat with AI assistant
 - `GET /api/ai/chat` - Get chat history
-- `POST /api/ai/analyze` - Analyze stock
+- `POST /api/ai/analyze` - Analyze stock with AI
 
 ## Abstraction Layers (Extension Points)
 
@@ -186,36 +236,63 @@ REDIS_PORT="6379"
 ```
 
 ### Data Provider Layer
-**MVP**: Yahoo Finance
-**Production**: Switch to Finnhub/AllTick
+**Current**: Hybrid multi-source provider (default)
+**Switch Providers**: Configure via environment variable
 
 ```typescript
-// Change STOCK_DATA_PROVIDER in .env.local
-STOCK_DATA_PROVIDER="finnhub"
-FINNHUB_API_KEY="xxx"
+// .env.local - Choose your provider strategy
+STOCK_DATA_PROVIDER="hybrid"  // Intelligent multi-source (default)
+// Or use single provider:
+// STOCK_DATA_PROVIDER="yahoo"
+// STOCK_DATA_PROVIDER="finnhub"
+// STOCK_DATA_PROVIDER="alphavantage"
+// STOCK_DATA_PROVIDER="tushare"
+// STOCK_DATA_PROVIDER="akshare"
 ```
+
+**Available Providers**:
+- **Hybrid** (Default): Smart routing across multiple sources with automatic fallback
+- **Free**: Yahoo Finance, Netease, Sina, Tencent, Tiantian Fund
+- **Premium**: Finnhub, Alpha Vantage, IEX Cloud, Polygon, Twelve Data, Quandl
+- **CN Markets**: Tushare, AkShare (Professional Chinese market data)
+
+**User-Configurable Priorities**: Users can set data source preferences per market in settings UI
 
 ## Architecture Highlights
 
-### 1. Clean Abstraction
+### 1. Hybrid Multi-Source Data System
+Intelligent data provider that automatically selects the best source based on:
+- Market type (US/HK/CN)
+- User-configured priorities
+- Provider availability and rate limits
+- Automatic fallback on failures
+
+### 2. Clean Abstraction
 All core services (Database, Cache, Data Provider) are abstracted behind interfaces, making it easy to swap implementations without code changes.
 
-### 2. Factory Pattern
+### 3. Factory Pattern
 Uses factory functions to create instances based on environment configuration:
 - `createDatabase()` - Database provider
 - `createCache()` - Cache provider
-- `createStockDataProvider()` - Data source provider
+- `createStockDataProvider(preferences?)` - Data source provider with optional user preferences
 
-### 3. AI Agent System
+### 4. Internationalization (i18n)
+- Full Chinese/English language support
+- Automatic currency conversion (USD ↔ CNY ↔ HKD)
+- User preference persistence
+- Real-time exchange rate API integration
+
+### 5. AI Agent System
 Modular AI agents built with LangChain:
 - **Technical Analyst**: Technical analysis and trading signals
 - **Data Analyst**: Data comparison and insights
 - **Chat Agent**: General conversational interface
 
-### 4. Caching Strategy
+### 6. Caching Strategy
 - Stock quotes: 5 seconds TTL
 - Historical data: 5 minutes TTL
 - Search results: 1 hour TTL
+- Exchange rates: 1 hour TTL
 
 ## Migration Guide
 
@@ -259,9 +336,20 @@ REDIS_PORT="6379"
 | `CACHE_TYPE` | Cache type | `memory` | No |
 | `OPENAI_API_KEY` | OpenAI API key | - | Yes (for AI) |
 | `OPENAI_MODEL` | OpenAI model | `gpt-4o-mini` | No |
-| `STOCK_DATA_PROVIDER` | Data provider | `yahoo` | No |
+| `STOCK_DATA_PROVIDER` | Data provider | `hybrid` | No |
+| `FINNHUB_API_KEY` | Finnhub API key | - | No |
+| `ALPHA_VANTAGE_API_KEY` | Alpha Vantage API key | - | No |
+| `IEX_CLOUD_API_KEY` | IEX Cloud API key | - | No |
+| `POLYGON_API_KEY` | Polygon.io API key | - | No |
+| `TWELVE_DATA_API_KEY` | Twelve Data API key | - | No |
+| `QUANDL_API_KEY` | Quandl API key | - | No |
+| `TUSHARE_API_KEY` | Tushare API key | - | No |
+| `AKSHARE_BASE_URL` | AkShare server URL | - | No |
+| `AKSHARE_API_KEY` | AkShare API key | - | No |
 | `ENABLE_AI_CHAT` | Enable AI chat | `true` | No |
 | `ENABLE_ALERTS` | Enable alerts | `true` | No |
+| `ENABLE_TECH_ANALYSIS` | Enable technical analysis | `true` | No |
+| `DEFAULT_USER_ID` | Default user ID (MVP) | `1` | No |
 
 ## Deployment
 
@@ -321,13 +409,29 @@ MIT
 
 ## Roadmap
 
-- [ ] User authentication
-- [ ] Portfolio tracking
-- [ ] Advanced charting
-- [ ] News integration
+### Completed ✅
+- [x] Multi-source hybrid data provider
+- [x] Internationalization (i18n) support
+- [x] Currency conversion system
+- [x] User settings & preferences
+- [x] Database-backed watchlist
+- [x] Real-time stock quotes (US/HK/CN)
+- [x] AI-powered chat assistant
+- [x] Technical analysis indicators
+
+### In Progress 🚧
+- [ ] Advanced charting features
+- [ ] Price alert system improvements
+- [ ] Historical data caching optimization
+
+### Planned 📋
+- [ ] User authentication & multi-user support
+- [ ] Portfolio tracking & performance analytics
+- [ ] News integration & sentiment analysis
 - [ ] Mobile app (React Native)
 - [ ] Real-time WebSocket updates
-- [ ] Social features
+- [ ] Social features & community insights
+- [ ] Advanced AI agents (Sentiment Analyst, Portfolio Optimizer)
 
 ## Support
 
@@ -335,4 +439,4 @@ For issues and questions, please open a GitHub issue.
 
 ---
 
-**Built with Next.js and AI** | **Stock data for educational purposes only**
+**Built with Next.js 15 and AI** | **Multi-source data aggregation** | **Stock data for educational purposes only**

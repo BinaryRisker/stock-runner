@@ -55,6 +55,23 @@
 - 🏢 **名称**: 苹果
 - 🔄 **数据源**: 天天基金 (首选，价格已修复)
 
+### AkShare 市场支持验证（基于本地实际测试）
+- **验证目标**: 实时行情（spot 列表）与历史数据（hist）的市场覆盖
+- **测试方式**: 运行 `test-akshare.js`（多路径候选重试）对本地服务 `AKSHARE_BASE_URL` 进行调用
+- **端点候选**（用于探测）:
+  - CN: `stock_zh_a_spot_em` / `stock_zh_a_hist`
+  - HK: `stock_hk_spot_em` / `stock_hk_hist`
+  - US: `stock_us_spot_em` / `stock_us_hist`
+- **本地验证结果**:
+  - US: spot ❌ | hist ❌
+  - HK: spot ❌ | hist ✅
+  - CN: spot ❌ | hist ✅
+- **结论**: 当前本地 AkShare 服务未暴露可用的 spot 列表端点（或路径/方法与预期不一致），历史端点 HK/CN 可用、US 历史端点不可用。
+- **建议**:
+  - 确认本地 AkShare 网关的路由前缀与调用方式（是否需 `api/public/{fn}`、或 `POST` 调用 RPC 风格接口）
+  - 若仅需历史数据，HK/CN 可直接使用；US 历史需补齐对应函数或路由
+  - 实时行情可临时回退到 `tiantian/tushare/yahoo` 等数据源，或由历史数据推导最近价作为兜底
+
 ### 天天基金最终测试结果 ✅
 - ✅ **A股 (000001)**: 正常，价格 ¥11.34，涨跌 -0.03 (-0.26%)
 - ✅ **港股 (00700)**: 正常，价格 HK$673.5，涨跌 -3.00 (-0.44%)

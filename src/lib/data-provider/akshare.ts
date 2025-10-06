@@ -12,62 +12,81 @@ import { StockQuote, OHLCData, StockSearchResult, Market, TimeRange, TimeInterva
 export class AkShareProvider implements IStockDataProvider {
   private baseUrl: string;
   private apiKey?: string;
+  // 简单的内存缓存，避免频繁请求大列表端点
+  private cache: Map<string, { expiresAt: number; data: any }>; // key: url
 
   constructor(baseUrl?: string, apiKey?: string) {
     // 如果没有提供baseUrl或baseUrl无效，则抛出错误以便fallback到其他数据源
     if (!baseUrl || baseUrl.startsWith('/api/akshare')) {
-      throw new Error('AkShare需要有效的baseUrl配置，当前使用fallback数据源');
+      throw new Error('AkShare requires a valid baseUrl; falling back to other providers');
     }
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
+    this.cache = new Map();
   }
 
   async getQuote(symbol: string, market: Market): Promise<StockQuote> {
     try {
-      const endpoint = this.getQuoteEndpoint(market);
-      const params = new URLSearchParams({
-        symbol: this.convertSymbol(symbol, market),
-        market: market
-      });
-
-      if (this.apiKey) {
-        params.append('api_key', this.apiKey);
+      const list = await this.fetchSpotList(market).catch(() => []);
+      const formatted = this.convertSymbol(symbol, market);
+      const row = this.findRowBySymbol(list, formatted);
+      if (row) {
+        return this.parseSpotRow(row, symbol, market);
       }
-
-      const response = await fetch(`${this.baseUrl}/${endpoint}?${params}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`AkShare API请求失败: ${response.status} ${response.statusText}`);
+      // 现货不可用时，回退到最近两个历史点估算
+      const hist = await this.getHistoricalData(symbol, market, '1mo');
+      if (hist && hist.length > 0) {
+        const last = hist[hist.length - 1];
+        const prev = hist[hist.length - 2] || last;
+        const price = last.close;
+        const previousClose = prev.close;
+        const change = price - previousClose;
+        const changePercent = previousClose ? (change / previousClose) * 100 : 0;
+        return {
+          symbol,
+          market,
+          name: symbol,
+          price,
+          change,
+          changePercent,
+          volume: last.volume || 0,
+          high: last.high || price,
+          low: last.low || price,
+          open: last.open || price,
+          previousClose,
+          marketCap: undefined,
+          timestamp: Date.now(),
+        };
       }
-
-      const data = await response.json();
-      
-      if (!data || data.error) {
-        throw new Error(data?.error || `No data found for ${symbol}`);
-      }
-
-      return this.parseQuoteData(data, symbol, market);
+      throw new Error(`No data found for ${symbol}`);
     } catch (error) {
-      console.error(`AkShare获取${symbol}行情失败:`, error);
+      console.error(`AkShare failed to get quote for ${symbol}:`, error);
       throw new Error(`Failed to fetch quote for ${symbol}: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 
   async getQuotes(symbols: string[], market: Market): Promise<StockQuote[]> {
     try {
-      const promises = symbols.map(symbol => this.getQuote(symbol, market));
-      const results = await Promise.allSettled(promises);
-      
-      return results
-        .filter((result): result is PromiseFulfilledResult<StockQuote> => result.status === 'fulfilled')
-        .map(result => result.value);
+      if (!symbols || symbols.length === 0) return [];
+      // 批量走一次列表端点，再本地筛选
+      const list = await this.fetchSpotList(market);
+      const quoteMap: Record<string, StockQuote> = {};
+      for (const row of list) {
+        const rawCode = (row.code || row.代码 || '').toString();
+        const inferred = this.inferMarket(rawCode);
+        if (inferred !== market) continue;
+        const normalized = this.convertSymbol(rawCode, market);
+        if (symbols.includes(normalized)) {
+          const originalSymbol = symbols.find(s => this.convertSymbol(s, market) === normalized) || normalized;
+          quoteMap[normalized] = this.parseSpotRow(row, originalSymbol, market);
+        }
+      }
+      return symbols
+        .map(s => this.convertSymbol(s, market))
+        .filter(s => !!quoteMap[s])
+        .map(s => quoteMap[s]);
     } catch (error) {
-      console.error('AkShare批量获取行情失败:', error);
+      console.error('AkShare failed to get quotes:', error);
       return [];
     }
   }
@@ -79,157 +98,104 @@ export class AkShareProvider implements IStockDataProvider {
     interval?: TimeInterval
   ): Promise<OHLCData[]> {
     try {
-      const endpoint = this.getHistoricalEndpoint(market);
-      const requestParams = new URLSearchParams({
+      const histCandidates = this.getHistoricalFnCandidates(market);
+      const params = new URLSearchParams({
         symbol: this.convertSymbol(symbol, market),
-        market: market,
         period: this.convertRange(range),
-        adjust: 'qfq' // 前复权
+        adjust: 'qfq'
       });
+      // 根据range补充start_date，格式YYYYMMDD
+      const start = this.computeStartDate(range);
+      if (start) params.append('start_date', start);
+      if (this.apiKey) params.append('api_key', this.apiKey);
 
-      if (this.apiKey) {
-        requestParams.append('api_key', this.apiKey);
-      }
-
-      const response = await fetch(`${this.baseUrl}/${endpoint}?${requestParams}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`AkShare历史数据请求失败: ${response.status}`);
-      }
-
-      const data = await response.json();
-      
-      if (!data || !Array.isArray(data)) {
-        return [];
-      }
-
-      return data.map(item => ({
-        time: Math.floor(new Date(item.date || item.日期).getTime() / 1000), // Convert to seconds for lightweight-charts
-        open: parseFloat(item.open || item.开盘) || 0,
-        high: parseFloat(item.high || item.最高) || 0,
-        low: parseFloat(item.low || item.最低) || 0,
-        close: parseFloat(item.close || item.收盘) || 0,
-        volume: parseInt(item.volume || item.成交量) || 0
+      const payload = await this.fetchPublicWithFallback(histCandidates, params.toString());
+      const rows: any[] = Array.isArray(payload) ? payload : (payload?.data && Array.isArray(payload.data) ? payload.data : []);
+      if (!rows || rows.length === 0) return [];
+      return rows.map(item => ({
+        time: Math.floor(new Date(item.date || item.日期).getTime() / 1000),
+        open: this.toNumber(item.open ?? item.开盘),
+        high: this.toNumber(item.high ?? item.最高),
+        low: this.toNumber(item.low ?? item.最低),
+        close: this.toNumber(item.close ?? item.收盘),
+        volume: this.toNumber(item.volume ?? item.成交量, true),
       }));
     } catch (error) {
-      console.error(`AkShare获取${symbol}历史数据失败:`, error);
+      console.error(`AkShare failed to get historical data for ${symbol}:`, error);
       return [];
     }
   }
 
   async search(query: string): Promise<StockSearchResult[]> {
     try {
-      const params = new URLSearchParams({
-        query: query,
-        limit: '20'
-      });
+      const q = (query || '').trim().toLowerCase();
+      if (!q) return [];
+      // 先尝试各市场现货列表（若后端未开放，将快速失败）
+      const marketsToSearch: Market[] = this.pickMarketsByQuery(q);
+      const listsPromises = marketsToSearch.map(m => this.fetchSpotList(m).catch(() => []));
+      const lists = await Promise.all(listsPromises);
+      const combined: any[] = lists.flat();
 
-      if (this.apiKey) {
-        params.append('api_key', this.apiKey);
-      }
-
-      const response = await fetch(`${this.baseUrl}/search?${params}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
+      // CN 字典回退（沪/深）
+      let cnDict: any[] = [];
+      try {
+        const cnDictFns = ['stock_info_sz_name_code', 'stock_info_sh_name_code'];
+        for (const fn of cnDictFns) {
+          const data = await this.fetchPublicWithFallback([fn]).catch(() => null);
+          if (data) {
+            const arr = Array.isArray(data) ? data : (Array.isArray(data?.data) ? data.data : []);
+            if (Array.isArray(arr)) cnDict.push(...arr);
+          }
         }
-      });
+      } catch {}
 
-      if (!response.ok) {
-        throw new Error(`AkShare搜索请求失败: ${response.status}`);
+      const pool = [...combined, ...cnDict];
+      const results: StockSearchResult[] = [];
+      for (const item of pool) {
+        const code = (item.code || item.代码 || item['证券代码'] || '').toString();
+        const name = (item.name || item.名称 || item['证券简称'] || '').toString();
+        if (!code && !name) continue;
+        const market = code ? this.inferMarket(code) : (name ? 'CN' : 'US');
+        const codeLc = code.toLowerCase();
+        const nameLc = name.toLowerCase();
+        if ((code && codeLc.includes(q)) || (name && nameLc.includes(q))) {
+          results.push({
+            symbol: code || name,
+            name: name || code || q,
+            type: 'stock',
+            exchange: this.getExchangeName(market),
+          });
+        }
+        if (results.length >= 20) break;
       }
-
-      const data = await response.json();
-      
-      if (!data || !Array.isArray(data)) {
-        return [];
-      }
-
-      return data.map(item => ({
-        symbol: item.code || item.代码,
-        name: item.name || item.名称,
-        exchange: this.getExchangeName(item.market || this.inferMarket(item.code || item.代码)),
-        market: item.market || this.inferMarket(item.code || item.代码),
-        type: 'stock' as const
-      }));
+      return results.slice(0, 20);
     } catch (error) {
-      console.error('AkShare搜索股票失败:', error);
+      console.error('AkShare search failed:', error);
       return [];
     }
   }
 
   async getCompanyInfo(symbol: string, market: Market): Promise<CompanyInfo> {
     try {
-      const params = new URLSearchParams({
-        symbol: this.convertSymbol(symbol, market),
-        market: market
-      });
-
-      if (this.apiKey) {
-        params.append('api_key', this.apiKey);
-      }
-
-      const response = await fetch(`${this.baseUrl}/company_info?${params}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        }
-      });
-
-      if (!response.ok) {
-        // Return a basic company info if request fails
-        return {
-          symbol,
-          name: symbol,
-          description: '',
-          sector: '',
-          industry: '',
-          country: this.getCountry(market),
-          website: '',
-          ceo: '',
-          employees: undefined,
-          marketCap: undefined
-        };
-      }
-
-      const data = await response.json();
-      
-      if (!data || data.error) {
-        // Return a basic company info if no data is available
-        return {
-          symbol,
-          name: symbol,
-          description: '',
-          sector: '',
-          industry: '',
-          country: this.getCountry(market),
-          website: '',
-          ceo: '',
-          employees: undefined,
-          marketCap: undefined
-        };
-      }
-
+      // 优先从spot列表中取名称等基础信息，保证最小可用
+      const list = await this.fetchSpotList(market);
+      const formatted = this.convertSymbol(symbol, market);
+      const row = this.findRowBySymbol(list, formatted);
+      const name = (row?.name || row?.名称 || symbol) as string;
       return {
         symbol,
-        name: data.name || data.公司名称,
-        description: data.description || data.主营业务,
-        sector: data.sector || data.所属行业,
-        industry: data.industry || data.细分行业,
+        name,
+        description: '',
+        sector: '',
+        industry: '',
         country: this.getCountry(market),
-        website: data.website || data.公司网址,
-        ceo: data.ceo || data.法人代表,
-        employees: data.employees ? parseInt(data.employees) : undefined,
-        marketCap: data.market_cap ? parseFloat(data.market_cap) : undefined
+        website: '',
+        ceo: '',
+        employees: undefined,
+        marketCap: row?.总市值 ? this.toNumber(row.总市值) : undefined,
       };
     } catch (error) {
-      console.error(`AkShare获取${symbol}公司信息失败:`, error);
-      // Return a basic company info on error
+      console.error(`AkShare failed to get company info for ${symbol}:`, error);
       return {
         symbol,
         name: symbol,
@@ -245,21 +211,22 @@ export class AkShareProvider implements IStockDataProvider {
     }
   }
 
-  private getQuoteEndpoint(market: Market): string {
+  // 现货与历史的函数候选（按市场）
+  private getSpotFnCandidates(market: Market): string[] {
     switch (market) {
-      case 'CN': return 'stock_zh_a_spot_em'; // A股实时行情
-      case 'HK': return 'stock_hk_spot_em';   // 港股实时行情
-      case 'US': return 'stock_us_spot_em';   // 美股实时行情
-      default: return 'stock_zh_a_spot_em';
+      case 'CN': return ['stock_zh_a_spot_em', 'stock_zh_a_spot'];
+      case 'HK': return ['stock_hk_spot_em', 'stock_hk_spot', 'stock_hk_main_board_spot_em'];
+      case 'US': return ['stock_us_spot_em', 'stock_us_spot_sina', 'stock_us_spot'];
+      default: return ['stock_zh_a_spot_em'];
     }
   }
 
-  private getHistoricalEndpoint(market: Market): string {
+  private getHistoricalFnCandidates(market: Market): string[] {
     switch (market) {
-      case 'CN': return 'stock_zh_a_hist';    // A股历史数据
-      case 'HK': return 'stock_hk_hist';      // 港股历史数据
-      case 'US': return 'stock_us_hist';      // 美股历史数据
-      default: return 'stock_zh_a_hist';
+      case 'CN': return ['stock_zh_a_hist'];
+      case 'HK': return ['stock_hk_hist', 'stock_hk_hist_em', 'stock_hk_hist_sina'];
+      case 'US': return ['stock_us_hist', 'stock_us_hist_em', 'stock_us_hist_sina'];
+      default: return ['stock_zh_a_hist'];
     }
   }
 
@@ -280,59 +247,57 @@ export class AkShareProvider implements IStockDataProvider {
   }
 
   private convertRange(range: string): string {
-    // AkShare的周期参数转换
+    // AkShare 历史数据常见周期映射（REST桥接通常接受 daily/week/month）
     switch (range) {
-      case '1d': return 'daily';
-      case '5d': return 'daily';
-      case '1mo': return 'daily';
-      case '3mo': return 'daily';
-      case '6mo': return 'daily';
-      case '1y': return 'daily';
-      case '5y': return 'daily';
-      default: return 'daily';
+      case '1d':
+      case '5d':
+      case '1mo':
+      case '3mo':
+      case '6mo':
+      case '1y':
+      case '5y':
+        return 'daily';
+      default:
+        return 'daily';
     }
   }
 
-  private parseQuoteData(data: any, symbol: string, market: Market): StockQuote {
-    // 根据不同市场解析数据格式
-    let price, change, changePercent, volume, high, low, open, previousClose;
-
-    if (market === 'CN') {
-      // A股数据格式
-      price = parseFloat(data.最新价 || data.current_price) || 0;
-      change = parseFloat(data.涨跌额 || data.change) || 0;
-      changePercent = parseFloat(data.涨跌幅 || data.change_percent) || 0;
-      volume = parseInt(data.成交量 || data.volume) || 0;
-      high = parseFloat(data.最高 || data.high) || price;
-      low = parseFloat(data.最低 || data.low) || price;
-      open = parseFloat(data.今开 || data.open) || price;
-      previousClose = parseFloat(data.昨收 || data.pre_close) || price;
-    } else if (market === 'HK') {
-      // 港股数据格式
-      price = parseFloat(data.现价 || data.current_price) || 0;
-      change = parseFloat(data.涨跌额 || data.change) || 0;
-      changePercent = parseFloat(data.涨跌幅 || data.change_percent) || 0;
-      volume = parseInt(data.成交量 || data.volume) || 0;
-      high = parseFloat(data.最高 || data.high) || price;
-      low = parseFloat(data.最低 || data.low) || price;
-      open = parseFloat(data.今开 || data.open) || price;
-      previousClose = parseFloat(data.昨收 || data.pre_close) || price;
-    } else {
-      // 美股数据格式
-      price = parseFloat(data.price || data.current_price) || 0;
-      change = parseFloat(data.change) || 0;
-      changePercent = parseFloat(data.change_percent) || 0;
-      volume = parseInt(data.volume) || 0;
-      high = parseFloat(data.high) || price;
-      low = parseFloat(data.low) || price;
-      open = parseFloat(data.open) || price;
-      previousClose = parseFloat(data.previous_close || data.pre_close) || price;
+  // 根据 TimeRange 生成起始日期（YYYYMMDD），尽量覆盖常见区间
+  private computeStartDate(range: TimeRange): string | null {
+    const now = new Date();
+    let days = 30;
+    switch (range) {
+      case '1d': days = 1; break;
+      case '5d': days = 5; break;
+      case '1mo': days = 30; break;
+      case '3mo': days = 90; break;
+      case '6mo': days = 180; break;
+      case '1y': days = 365; break;
+      case '5y': days = 5 * 365; break;
+      default: days = 30; break;
     }
+    const start = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const yyyy = start.getFullYear();
+    const mm = String(start.getMonth() + 1).padStart(2, '0');
+    const dd = String(start.getDate()).padStart(2, '0');
+    return `${yyyy}${mm}${dd}`;
+  }
+
+  private parseSpotRow(row: any, symbol: string, market: Market): StockQuote {
+    // 针对AkShare常见现货列表字段进行解析
+    const price = this.toNumber(row.最新价 ?? row.现价 ?? row.current_price ?? row.price);
+    const change = this.toNumber(row.涨跌额 ?? row.change);
+    const changePercent = this.toNumber(row.涨跌幅 ?? row.change_percent);
+    const volume = this.toNumber(row.成交量 ?? row.volume, true);
+    const high = this.toNumber(row.最高 ?? row.high, false, price);
+    const low = this.toNumber(row.最低 ?? row.low, false, price);
+    const open = this.toNumber(row.今开 ?? row.open, false, price);
+    const previousClose = this.toNumber(row.昨收 ?? row.pre_close ?? row.previous_close, false, price);
 
     return {
       symbol,
       market,
-      name: data.名称 || data.name || symbol,
+      name: (row.名称 ?? row.name ?? symbol) as string,
       price,
       change,
       changePercent,
@@ -341,8 +306,8 @@ export class AkShareProvider implements IStockDataProvider {
       low,
       open,
       previousClose,
-      marketCap: data.总市值 ? parseFloat(data.总市值) : undefined,
-      timestamp: Date.now()
+      marketCap: row.总市值 ? this.toNumber(row.总市值) : undefined,
+      timestamp: Date.now(),
     };
   }
 
@@ -358,6 +323,85 @@ export class AkShareProvider implements IStockDataProvider {
       // 字母代码，美股
       return 'US';
     }
+  }
+
+  // ===== 私有工具方法 =====
+  // 将未知类型转为数字
+  private toNumber(value: any, integerOnly: boolean = false, fallback: number = 0): number {
+    if (value === null || value === undefined || value === '') return fallback;
+    const n = Number(value);
+    if (Number.isNaN(n)) return fallback;
+    return integerOnly ? Math.trunc(n) : n;
+  }
+
+  // 选择应搜索的市场，用于search优化
+  private pickMarketsByQuery(q: string): Market[] {
+    if (/^[0-9]+$/.test(q)) {
+      // 纯数字：优先CN/HK
+      return ['CN', 'HK'];
+    }
+    if (/^[a-z]+$/.test(q)) {
+      // 纯字母：优先US
+      return ['US'];
+    }
+    return ['CN', 'HK', 'US'];
+  }
+
+  // 生成 /api/public/{fn}?query 的URL
+  private buildPublicUrl(fnName: string, query?: string): string {
+    const base = this.baseUrl.replace(/\/+$/, '');
+    const fn = fnName.replace(/^\/+/, '');
+    return query && query.length > 0 ? `${base}/api/public/${fn}?${query}` : `${base}/api/public/${fn}`;
+  }
+
+  // 统一fetch JSON，带缓存
+  private async fetchJson(url: string, ttlMs: number = 15_000): Promise<any> {
+    const now = Date.now();
+    const cached = this.cache.get(url);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
+    const resp = await fetch(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    this.cache.set(url, { expiresAt: now + ttlMs, data });
+    return data;
+  }
+
+  // 通过函数候选依次请求 /api/public/{fn}
+  private async fetchPublicWithFallback(fnCandidates: string[], query?: string, ttlMs: number = 10_000): Promise<any> {
+    const errors: string[] = [];
+    for (const fn of fnCandidates) {
+      const url = this.buildPublicUrl(fn, query);
+      try {
+        return await this.fetchJson(url, ttlMs);
+      } catch (e: any) {
+        errors.push(`${fn}: ${e?.message || e}`);
+      }
+    }
+    throw new Error(`All candidates failed: ${errors.join(' | ')}`);
+  }
+
+  // 拉取现货列表，带短期缓存
+  private async fetchSpotList(market: Market): Promise<any[]> {
+    const fns = this.getSpotFnCandidates(market);
+    const payload = await this.fetchPublicWithFallback(fns, undefined, 5_000);
+    const list: any[] = Array.isArray(payload) ? payload : (payload?.data && Array.isArray(payload.data) ? payload.data : []);
+    return list;
+  }
+
+  private findRowBySymbol(list: any[], symbol: string): any | null {
+    const normalized = symbol.toString();
+    for (const item of list) {
+      const code = (item.code || item.代码 || '').toString();
+      if (!code) continue;
+      const normItem = this.convertSymbol(code, this.inferMarket(code));
+      if (normItem === normalized) return item;
+    }
+    return null;
   }
 
   private getExchangeName(market: Market): string {
@@ -389,10 +433,10 @@ export class AkShareProvider implements IStockDataProvider {
 
   private getCountry(market: Market): string {
     switch (market) {
-      case 'US': return '美国';
-      case 'HK': return '香港';
-      case 'CN': return '中国';
-      default: return '未知';
+      case 'US': return 'United States';
+      case 'HK': return 'Hong Kong';
+      case 'CN': return 'China';
+      default: return 'Unknown';
     }
   }
 }
